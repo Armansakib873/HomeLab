@@ -1,0 +1,14 @@
+{
+  "name": "LabCollect — Home Sample Collection",
+  "short_name": "LabCollect",
+  "description": "Home sample collection billing, test guide and test master.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f5fb",
+  "theme_color": "#4f46e5",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

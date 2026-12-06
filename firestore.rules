@@ -1,0 +1,33 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // CHANGE THIS to your single admin email (same as ADMIN_EMAIL in js/firebase-config.js)
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'shymon787@gmail.com';
+    }
+
+    // Test master: anyone with the app can read; only admin can write
+    match /hc_tests/{testId} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.price is number
+        && request.resource.data.price >= 0;
+      allow delete: if isAdmin();
+    }
+
+    // Settings (lab info, accessories, tubes)
+    match /hc_meta/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Everything else locked
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -82,7 +82,8 @@ button { cursor: pointer; border: 0; background: none; }
 input, select, textarea { outline: none; }
 img { max-width: 100%; }
 svg { flex-shrink: 0; }
-:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
+button:focus-visible, a:focus-visible, summary:focus-visible, [data-act]:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
+input:focus, select:focus, textarea:focus, input:focus-visible { outline: none; }
 
 #app { max-width: 720px; margin: 0 auto; min-height: 100vh; position: relative; }
 .view { padding: 12px 16px calc(var(--tabh) + 110px + var(--safe-b)); }

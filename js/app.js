@@ -64,6 +64,8 @@ const I = {
   truck: ic('<path d="M1 3h15v13H1zM16 8h4l3 3v5h-7"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>'),
   wallet: ic('<rect x="2" y="5" width="20" height="15" rx="2"/><path d="M16 12h2M2 9h20"/>'),
   copy: ic('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>', 18),
+  phone: ic('<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>', 18),
+  chat: ic('<path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.4L3 21l2.1-5.6A8.4 8.4 0 1 1 21 11.5z"/>', 18),
   wand: ic('<path d="m15 4 5 5M3 21l12-12M14 2v3M19 7h3M17 3l2 2"/>', 18)
 };
 
@@ -135,16 +137,19 @@ function closeSheet() {
   if (S.dirtyWhileTyping) { S.dirtyWhileTyping = false; render(); }
 }
 const sheetOpen = () => $('#sheetWrap').classList.contains('open');
+let dlgCancel = null;
 function confirmDlg(title, msg, ok = 'Confirm', danger = false) {
   return new Promise((res) => {
     const d = $('#dialog');
     d.innerHTML = `<div class="dlg-back" data-r="0"></div><div class="dlg"><h4>${esc(title)}</h4><p>${msg}</p>
       <div class="dlg-act"><button class="btn ghost" data-r="0">Cancel</button><button class="btn ${danger ? 'danger' : 'pri'}" data-r="1">${esc(ok)}</button></div></div>`;
     d.classList.add('open');
+    const finish = (v) => { d.classList.remove('open'); d.onclick = null; dlgCancel = null; res(v); };
+    dlgCancel = () => finish(false);
     d.onclick = (e) => {
       const b = e.target.closest('[data-r]');
       if (!b) return;
-      d.classList.remove('open'); d.onclick = null; res(b.dataset.r === '1');
+      finish(b.dataset.r === '1');
     };
   });
 }
@@ -460,10 +465,51 @@ const PAGES = {
   guide: () => pageGuide(), history: () => pageHistory(), admin: () => pageAdmin()
 };
 
-function go(page) {
+/* In-app navigation stack.
+   - Main tabs (Billing, Guide, Bills, Admin): Back goes to Billing.
+   - Sub pages (Bill, Receipt, …): Back returns to the page they were opened from.
+   - Phone / browser Back closes a dialog or sheet first, then goes back a page,
+     and on the Billing home asks for a second press before leaving the app. */
+const TAB_PAGES = ['pos', 'guide', 'history', 'admin'];
+const NAV = { stack: [], exitArmed: false };
+function go(page, opts = {}) {
   if (page === S.page) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (opts.reset) NAV.stack = [];
+  else if (TAB_PAGES.includes(page)) NAV.stack = page === 'pos' ? [] : ['pos'];
+  else if (NAV.stack[NAV.stack.length - 1] !== S.page) NAV.stack.push(S.page);
   S.page = page;
   render(true);
+}
+/* Returns true if something was closed / navigated back */
+function appBack() {
+  if ($('#dialog').classList.contains('open')) { if (dlgCancel) dlgCancel(); return true; }
+  if (sheetOpen()) { closeSheet(); return true; }
+  if (S.page === 'admin' && S.sel.size) { S.sel.clear(); renderAdminList(); renderBottom(); return true; }
+  if (NAV.stack.length) {
+    let prev = NAV.stack.pop();
+    if (prev === 'bill' && !Object.keys(S.cart).length) prev = NAV.stack.pop() || 'pos';
+    if (prev === 'receipt' && !S.bill) prev = NAV.stack.pop() || 'pos';
+    S.page = prev;
+    render(true);
+    return true;
+  }
+  if (S.page !== 'pos') { S.page = 'pos'; render(true); return true; }
+  return false;
+}
+function initBackHandling() {
+  history.replaceState({ hl: 'root' }, '');
+  history.pushState({ hl: 'guard' }, '');
+  window.addEventListener('popstate', () => {
+    if (appBack()) { NAV.exitArmed = false; history.pushState({ hl: 'guard' }, ''); return; }
+    if (!NAV.exitArmed) {
+      NAV.exitArmed = true;
+      toast('Press back again to exit');
+      history.pushState({ hl: 'guard' }, '');
+      setTimeout(() => { NAV.exitArmed = false; }, 2200);
+      return;
+    }
+    history.back(); // leave the app
+  });
 }
 function render(scrollTop = false) {
   if (!Store.ready) return;
@@ -487,11 +533,11 @@ function syncStatus() {
 }
 function renderTopbar() {
   const sub = { pos: Store.settings.tagline || 'Home Sample Collection', bill: 'Review bill', receipt: 'Receipt & collection guide', guide: 'Master test guide', history: 'Bill history', admin: 'Admin console' }[S.page];
-  const back = S.page === 'bill' || S.page === 'receipt';
+  const back = S.page !== 'pos';
   const st = syncStatus();
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
   $('#topbar').innerHTML = `
-    ${back ? `<button class="icon-btn" data-act="back" aria-label="Back">${I.back}</button>` : `<img class="logo" src="icons/icon.svg" alt="HomeLab">`}
+    ${back ? `<button class="icon-btn" data-act="back" aria-label="Back" title="Back">${I.back}</button>` : `<img class="logo" src="icons/icon.svg" alt="HomeLab" data-act="home">`}
     <div class="tb-title"><div class="tb-name">${esc(Store.settings.labName)}</div><div class="tb-sub">${esc(sub)}</div></div>
     <span class="pill ${st.cls}" title="${Store.mode === 'local' ? 'Data saved on this device only' : 'Synced with Firebase'}">${st.l}</span>
     ${canInstall() ? `<button class="icon-btn install-btn" data-act="install" aria-label="Install app" title="Install app">${I.download}</button>` : ''}
@@ -852,13 +898,66 @@ function pageReceipt() {
       <button class="act" data-act="exXls"><span class="ai c4">${I.excel}</span>Excel</button>
     </div>
     <div class="doc-wrap">${docHTML(b)}</div>
-    <div style="display:flex;gap:10px;margin-top:14px">
+    <div class="rx-more">
+      ${b.patient?.phone ? `<button class="btn" data-act="call" data-v="${esc(b.patient.phone)}">${I.phone} Call</button>
+      <button class="btn wa" data-act="whatsapp" data-id="${b.id}">${I.chat} WhatsApp</button>` : ''}
       ${navigator.share ? `<button class="btn" data-act="exShare">${I.share} Share</button>` : ''}
       <button class="btn" data-act="editBill" data-id="${b.id}">${I.edit} Edit</button>
-      <button class="btn pri" style="flex:1" data-act="newBill">${I.plus} New bill</button>
+      <button class="btn" data-act="dupBill" data-id="${b.id}">${I.copy} Repeat</button>
+      <button class="btn danger-soft" data-act="delBill" data-id="${b.id}" aria-label="Delete bill">${I.trash}</button>
     </div>
+    <button class="btn pri block lg" style="margin-top:10px" data-act="newBill">${I.plus} New bill</button>
     <div class="sec-title">${I.drop.replace('width="20" height="20"', 'width="14" height="14"')} Collection guide — for collector (app only, not printed)</div>
     <div class="doc-wrap" style="margin-top:8px"><div class="doc">${guideHTML(b)}</div></div>`;
+}
+
+/* ---------- receipt extra actions ---------- */
+const billFor = (id) => (S.bill && S.bill.id === id ? S.bill : Store.bills().find((x) => x.id === id));
+function waNumber(p) {
+  let d = String(p || '').replace(/\D/g, '');
+  if (d.startsWith('0') && d.length === 11) d = '88' + d;  // BD local 01XXXXXXXXX
+  return d;
+}
+function waLink(b) {
+  const c = b.lab.currency, T = b.totals;
+  const lines = [
+    `*${b.lab.labName}* — Money Receipt`,
+    `Receipt: ${b.no}`, `Date: ${fmtDate(b.date)}`,
+    b.patient?.name ? `Patient: ${b.patient.name}` : '',
+    '', ...b.items.map((it, i) => `${i + 1}. ${it.name} — ${money(it.net, c)}`),
+    ...(b.acc || []).map((a) => `• ${a.name} ×${a.qty} — ${money(a.total, c)}`),
+    T.coll ? `• Home collection — ${money(T.coll, c)}` : '',
+    '', T.itemDisc ? `Discount: − ${money(T.itemDisc, c)}` : '',
+    `*Total: ${money(T.total, c)}*`, `Paid (${b.payMode}): ${money(T.paid, c)}`, T.due ? `Due: ${money(T.due, c)}` : '',
+    '', b.lab.footer || ''
+  ].filter((x, i, a) => x !== '' || (a[i - 1] !== '' && i > 0));
+  return `https://wa.me/${waNumber(b.patient?.phone)}?text=${encodeURIComponent(lines.join('\n'))}`;
+}
+async function duplicateBill(b) {
+  if (Object.keys(S.cart).length) {
+    const ok = await confirmDlg('Start a repeat bill?', 'The bill you are working on now will be saved to Drafts first.', 'Continue');
+    if (!ok) return;
+    stashDraft();
+  }
+  const cart = {};
+  b.items.forEach((it) => { if (testById(it.id)) cart[it.id] = { d: '', dt: '%' }; });
+  resetDraft();
+  Object.assign(S, { cart, pt: { ...(b.patient || {}) } });
+  applyAutoAcc();
+  saveDraft();
+  S.bill = null;
+  go('bill', { reset: true });
+  NAV.stack = ['pos'];
+  toast('Same tests & patient loaded at current prices — new receipt no.', 'ok');
+}
+async function deleteBillUI(b) {
+  const ok = await confirmDlg(`Delete receipt ${esc(b.no)}?`, 'It will be removed from bill history on this device. This cannot be undone.', 'Delete', true);
+  if (!ok) return;
+  Store.deleteBill(b.id);
+  if (S.billId === b.id) { S.billId = null; S.billNo = null; saveDraft(); }
+  S.bill = null;
+  toast('Receipt deleted', 'ok');
+  go('history');
 }
 
 /* ---------- exports ---------- */
@@ -1487,7 +1586,12 @@ async function handleImportFile(file) {
    ====================================================================== */
 const ACT = {
   tab: (el) => { S.sel.clear(); go(el.dataset.id); },
-  back: () => go(S.page === 'receipt' && S.billId === S.bill?.id && Object.keys(S.cart).length ? 'bill' : 'pos'),
+  back: () => appBack(),
+  home: () => go('pos'),
+  call: (el) => { location.href = 'tel:' + el.dataset.v; },
+  whatsapp: (el) => { const b = billFor(el.dataset.id); if (b) window.open(waLink(b), '_blank', 'noopener'); },
+  dupBill: (el) => { const b = billFor(el.dataset.id); if (b) duplicateBill(b); },
+  delBill: (el) => { const b = billFor(el.dataset.id); if (b) deleteBillUI(b); },
   theme: () => {
     const d = document.documentElement;
     const nt = d.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -1552,7 +1656,7 @@ const ACT = {
   exPdf: (el) => busy(el, exportPDF),
   exXls: (el) => busy(el, exportBillXLS),
   exShare: (el) => busy(el, exportShare),
-  newBill: () => { resetDraft(); S.bill = null; go('pos'); },
+  newBill: () => { resetDraft(); S.bill = null; go('pos', { reset: true }); },
 
   /* Guide */
   gcat: (el) => { S.gcat = el.dataset.v; render(); },
@@ -1672,7 +1776,7 @@ document.addEventListener('submit', (e) => {
 
 $('#fileInput').addEventListener('change', (e) => handleImportFile(e.target.files[0]));
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { if ($('#dialog').classList.contains('open')) return; if (sheetOpen()) closeSheet(); }
+  if (e.key === 'Escape') { if ($('#dialog').classList.contains('open') || sheetOpen()) appBack(); }
   if (e.key === '/' && S.page === 'pos' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') { e.preventDefault(); $('[data-in="q"]')?.focus(); }
 });
 window.addEventListener('online', renderTopbar);
@@ -1704,7 +1808,9 @@ Store.onChange(() => {
   if (!Store.settings.paymentModes.includes(S.pay.mode)) S.pay.mode = Store.settings.paymentModes[0];
   const qp = new URLSearchParams(location.search).get('page');
   if (qp && PAGES[qp] && !['bill', 'receipt'].includes(qp)) S.page = qp;
+  if (S.page !== 'pos') NAV.stack = ['pos'];
   render();
+  initBackHandling();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

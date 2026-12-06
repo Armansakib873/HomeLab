@@ -565,7 +565,7 @@ function renderPOSList() {
   const el = $('#posList');
   if (!el) return;
   const list = Store.tests.filter((t) => t.active !== false && (S.cat === 'All' || (t.cat || 'Other') === S.cat) && matchQ(t, S.q)).sort(byName);
-  if (!Store.tests.length) { el.innerHTML = emptyState(I.flask, 'No tests yet', 'Admin: sign in and tap "Load 180 tests" to upload the price list.'); return; }
+  if (!Store.tests.length) { el.innerHTML = emptyState(I.flask, 'No tests yet', 'Admin: sign in and add tests.'); return; }
   if (!list.length) { el.innerHTML = emptyState(I.search, 'No match', 'Try another name or code.'); return; }
   el.innerHTML = `<div class="list-meta" data-n="${list.length}">${posMetaInner(list.length)}</div>
     <div class="list grid2">${list.map((t, i) => {
@@ -1104,7 +1104,7 @@ function pageAdmin() {
       <button data-act="exportMenu"><span class="qi">${I.download}</span>Export</button>
       <button data-act="settings"><span class="qi">${I.gear}</span>Settings</button>
     </div>
-    ${!tests.length ? `<div class="card" style="text-align:center"><p>No tests in the database yet.</p><button class="btn pri" data-act="seed">${I.wand} Load ${SEED_TESTS.length} sample tests</button></div>` : ''}
+    ${Store.usingSeed ? `<div class="card" style="text-align:center"><p style="margin-top:0"><b>Price list is not in the cloud yet.</b><br><span class="hint">Everyone currently sees the built-in list of ${SEED_TESTS.length} tests. Upload it once so edits sync to all devices. (Any edit also uploads it automatically.)</span></p><button class="btn pri" data-act="seed">${I.upload} Upload ${SEED_TESTS.length} tests to Firebase</button></div>` : !tests.length ? `<div class="card" style="text-align:center"><p>No tests in the database.</p><button class="btn pri" data-act="seed">${I.wand} Load ${SEED_TESTS.length} tests</button></div>` : ''}
     <div class="sec-title">Test master</div>
     ${searchBox('aq', 'Search tests to edit…')}
     <div class="chips">${catChips(S.acat, 'acat', tests)}</div>
@@ -1573,7 +1573,7 @@ const ACT = {
     await busy(null, async () => { await Store.resetPassword(email); toast('Password reset email sent', 'ok'); });
   },
   logout: async () => { await Store.logout(); S.sel.clear(); render(); toast('Signed out'); },
-  seed: (el) => busy(el, async () => { await Store.seedSamples(); toast('Sample tests loaded', 'ok'); }),
+  seed: (el) => busy(el, async () => { await Store.seedSamples(); toast('Price list uploaded to Firebase', 'ok'); }),
   newTest: () => openSheet(testFormHTML({ active: true, tube: 'gold' })),
   editTest: (el) => { const t = testById(el.dataset.id); if (t) openSheet(testFormHTML(t)); },
   dupTest: (el) => { const t = testById(el.dataset.id); if (!t) return; const { id, ...rest } = t; openSheet(testFormHTML({ ...rest, code: '', name: rest.name + ' (copy)' })); toast('Duplicated — edit and save'); },

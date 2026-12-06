@@ -19,7 +19,7 @@ const DEFAULT_TUBES = [
 ];
 
 const DEFAULT_SETTINGS = {
-  labName: 'My Diagnostic Lab',
+  labName: 'HomeLab',
   tagline: 'Home Sample Collection',
   address: 'Your address here',
   phone: '+880 1XXX-XXXXXX',

@@ -24,6 +24,9 @@ const Store = (() => {
     if (!Array.isArray(out.paymentModes) || !out.paymentModes.length) out.paymentModes = DEFAULT_SETTINGS.paymentModes;
     return out;
   }
+  /* Built-in price list (js/tests-data.js) with stable ids, so carts/drafts survive the first upload */
+  const seedId = (x) => 't_' + String(x.code || x.name).toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40);
+  const seedList = () => SEED_TESTS.map((x) => ({ ...x, id: seedId(x) }));
   const uid = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 20) : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
   const clean = (o) => JSON.parse(JSON.stringify(o)); // strips undefined for Firestore
   const emit = () => subs.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
@@ -42,7 +45,7 @@ const Store = (() => {
     state.mode = 'local';
     let t = null;
     try { t = JSON.parse(localStorage.getItem(LS.tests)); } catch (_) {}
-    if (!Array.isArray(t)) { t = SEED_TESTS.map((x) => ({ ...x, id: uid(), updatedAt: Date.now() })); localStorage.setItem(LS.tests, JSON.stringify(t)); }
+    if (!Array.isArray(t)) { t = seedList().map((x) => ({ ...x, updatedAt: Date.now() })); localStorage.setItem(LS.tests, JSON.stringify(t)); }
     state.tests = t;
     try { state.settings = mergeSettings(JSON.parse(localStorage.getItem(LS.settings))); } catch (_) { state.settings = mergeSettings(null); }
     state.user = sessionStorage.getItem('lc_local_admin') === '1' ? { email: 'Local admin' } : null;
@@ -70,7 +73,9 @@ const Store = (() => {
       const done = () => { if (gotT && gotS) resolve(); };
       const timer = setTimeout(() => { if (!gotT || !gotS) { gotT = gotS = true; resolve(); } }, 12000);
       fsM.onSnapshot(fsM.collection(db, 'hc_tests'), (snap) => {
-        state.tests = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+        // Cloud list empty (not uploaded yet): show the built-in list read-only until the admin uploads it
+        state.usingSeed = snap.empty;
+        state.tests = snap.empty ? seedList() : snap.docs.map((d) => ({ ...d.data(), id: d.id }));
         if (!gotT) { gotT = true; done(); } emit();
       }, (err) => { console.error(err); clearTimeout(timer); reject(err); });
       fsM.onSnapshot(fsM.doc(db, 'hc_meta', 'settings'), (d) => {
@@ -129,7 +134,14 @@ const Store = (() => {
   }
   async function saveTests(list) {
     requireAdmin();
-    const items = list.map(normalizeTest);
+    let items = list.map(normalizeTest);
+    if (state.mode === 'firebase' && state.usingSeed) {
+      // First write while showing the built-in list: upload the whole list together with the change
+      const map = new Map(seedList().map((t) => [t.id, normalizeTest(t)]));
+      items.forEach((t) => map.set(t.id, t));
+      if (!state.settingsSaved) await saveSettings(state.settings);
+      items = [...map.values()];
+    }
     if (state.mode === 'firebase') {
       const { fs, db } = fb;
       for (let i = 0; i < items.length; i += 400) {
@@ -151,7 +163,10 @@ const Store = (() => {
   async function deleteTests(ids) {
     requireAdmin();
     if (ids.length > 10) throw new Error('You can delete at most 10 tests at once.');
-    if (state.mode === 'firebase') {
+    if (state.mode === 'firebase' && state.usingSeed) {
+      const set = new Set(ids);
+      await saveTests(seedList().filter((t) => !set.has(t.id)));
+    } else if (state.mode === 'firebase') {
       const { fs, db } = fb;
       const batch = fs.writeBatch(db);
       ids.forEach((id) => batch.delete(fs.doc(db, 'hc_tests', id)));
@@ -167,7 +182,7 @@ const Store = (() => {
   async function seedSamples() {
     requireAdmin();
     if (!state.settingsSaved) await saveSettings(state.settings);
-    return saveTests(SEED_TESTS.map((x) => ({ ...x, id: uid() })));
+    return saveTests(seedList());
   }
 
   /* ---------------- settings ---------------- */
@@ -219,6 +234,7 @@ const Store = (() => {
     get user() { return state.user; },
     get ready() { return state.ready; },
     get error() { return state.error; },
+    get usingSeed() { return !!state.usingSeed; },
     isAdmin: () => !!state.user,
     firebaseConfigured
   };

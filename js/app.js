@@ -177,6 +177,58 @@ const allCats = () => [...new Set([...Store.tests.map((t) => t.cat).filter(Boole
 const emptyState = (icon, title, sub = '', extra = '') => `<div class="empty"><div class="em-ic">${icon}</div><h4>${esc(title)}</h4><div>${sub}</div>${extra}</div>`;
 
 /* ======================================================================
+   PWA INSTALL
+   ====================================================================== */
+let installEvt = null;
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const canInstall = () => !isStandalone() && (!!installEvt || isIOS());
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installEvt = e;
+  if (Store.ready) { renderTopbar(); if (S.page === 'pos') render(); }
+});
+window.addEventListener('appinstalled', () => {
+  installEvt = null;
+  toast('LabCollect installed — open it from your home screen', 'ok');
+  if (Store.ready) render();
+});
+function installBanner() {
+  if (!canInstall() || localStorage.getItem('lc_install_hide') === '1') return '';
+  return `<div class="install-card">
+    <img src="icons/icon-192.png" alt="" width="46" height="46">
+    <div class="ic-txt"><b>Install LabCollect</b><span>Opens like an app, full screen, works offline.</span></div>
+    <button class="btn pri" data-act="install">Install</button>
+    <button class="icon-btn sm plain ic-x" data-act="installHide" aria-label="Dismiss">${I.x}</button>
+  </div>`;
+}
+async function doInstall() {
+  if (installEvt) {
+    const e = installEvt;
+    installEvt = null;
+    e.prompt();
+    const r = await e.userChoice.catch(() => null);
+    if (r && r.outcome === 'dismissed') installEvt = e; // keep it so the button still works
+    renderTopbar();
+    return;
+  }
+  const step = (n, t) => `<div class="ins-step"><span>${n}</span><div>${t}</div></div>`;
+  const share = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13"/></svg>';
+  openSheet(`<div class="sheet-head"><h3>Install LabCollect</h3><button class="icon-btn" data-act="closeSheet">${I.x}</button></div>
+    <div class="install-hero"><img src="icons/icon-192.png" alt="" width="72" height="72"><div><b>LabCollect</b><span>Home Sample Collection</span></div></div>
+    ${isIOS() ? `
+      ${step(1, `Open this page in <b>Safari</b>.`)}
+      ${step(2, `Tap the <b>Share</b> button ${share} at the bottom.`)}
+      ${step(3, 'Scroll and tap <b>Add to Home Screen</b>.')}
+      ${step(4, 'Tap <b>Add</b>. The LabCollect icon appears on your home screen.')}` : `
+      ${step(1, 'Open the browser menu <b>⋮</b> (top-right in Chrome / Edge).')}
+      ${step(2, 'Tap <b>Install app</b> or <b>Add to Home screen</b>.')}
+      ${step(3, 'Confirm <b>Install</b>. The LabCollect icon appears on your home screen / desktop.')}
+      <p class="hint">If you don't see the option, open the app in Chrome and use it for a few seconds first.</p>`}
+    <div class="sheet-foot"><button class="btn pri" data-act="closeSheet">Got it</button></div>`);
+}
+
+/* ======================================================================
    SAVED DRAFTS — kept on this device, no expiry.
    A draft stores test ids + discounts, not prices: on resume every price
    (tests, accessories) is taken from the CURRENT test list / settings.
@@ -439,9 +491,10 @@ function renderTopbar() {
   const st = syncStatus();
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
   $('#topbar').innerHTML = `
-    ${back ? `<button class="icon-btn" data-act="back" aria-label="Back">${I.back}</button>` : `<div class="logo">${I.drop}</div>`}
+    ${back ? `<button class="icon-btn" data-act="back" aria-label="Back">${I.back}</button>` : `<img class="logo" src="icons/icon.svg" alt="LabCollect">`}
     <div class="tb-title"><div class="tb-name">${esc(Store.settings.labName)}</div><div class="tb-sub">${esc(sub)}</div></div>
     <span class="pill ${st.cls}" title="${Store.mode === 'local' ? 'Data saved on this device only' : 'Synced with Firebase'}">${st.l}</span>
+    ${canInstall() ? `<button class="icon-btn install-btn" data-act="install" aria-label="Install app" title="Install app">${I.download}</button>` : ''}
     <button class="icon-btn" data-act="theme" aria-label="Toggle theme">${dark ? I.sun : I.moon}</button>`;
 }
 function renderTabbar() {
@@ -502,7 +555,7 @@ function matchQ(t, q) {
 function pagePOS() {
   const act = Store.tests.filter((t) => t.active !== false);
   const nd = getDrafts().length;
-  return `${searchBox('q', 'Search test name or code…')}
+  return `${installBanner()}${searchBox('q', 'Search test name or code…')}
     ${nd ? `<button class="btn soft block" style="margin-top:10px" data-act="goDrafts">${I.clock} ${nd} saved draft${nd > 1 ? 's' : ''} — tap to continue</button>` : ''}
     <div class="chips" id="posCats">${catChips(S.cat, 'cat', act)}</div>
     <div id="posList"></div>`;
@@ -512,7 +565,7 @@ function renderPOSList() {
   const el = $('#posList');
   if (!el) return;
   const list = Store.tests.filter((t) => t.active !== false && (S.cat === 'All' || (t.cat || 'Other') === S.cat) && matchQ(t, S.q)).sort(byName);
-  if (!Store.tests.length) { el.innerHTML = emptyState(I.flask, 'No tests yet', 'Go to Admin to add tests or load the sample list.'); return; }
+  if (!Store.tests.length) { el.innerHTML = emptyState(I.flask, 'No tests yet', 'Admin: sign in and tap "Load 180 tests" to upload the price list.'); return; }
   if (!list.length) { el.innerHTML = emptyState(I.search, 'No match', 'Try another name or code.'); return; }
   el.innerHTML = `<div class="list-meta" data-n="${list.length}">${posMetaInner(list.length)}</div>
     <div class="list grid2">${list.map((t, i) => {
@@ -1484,6 +1537,8 @@ const ACT = {
   coll: (el) => { S.coll = String(el.dataset.v); saveDraft(); $('#collChips').innerHTML = collChips(); const i = $('[data-in="coll"]'); if (i) i.value = S.coll; updateBill(); },
   payMode: (el) => { S.pay.mode = el.dataset.v; saveDraft(); $$('[data-act="payMode"]').forEach((c) => c.classList.toggle('on', c.dataset.v === S.pay.mode)); updateBill(); },
   generate: () => generateBill(),
+  install: () => doInstall(),
+  installHide: () => { localStorage.setItem('lc_install_hide', '1'); render(); toast('You can still install from the ⬇ button at the top'); },
   saveDraftNamed: () => saveNamedDraft(),
   goDrafts: () => go('history'),
   openDraft: (el) => resumeDraft(el.dataset.id),
@@ -1647,11 +1702,13 @@ Store.onChange(() => {
   renderTopbarSkeleton();
   await Store.init();
   if (!Store.settings.paymentModes.includes(S.pay.mode)) S.pay.mode = Store.settings.paymentModes[0];
+  const qp = new URLSearchParams(location.search).get('page');
+  if (qp && PAGES[qp] && !['bill', 'receipt'].includes(qp)) S.page = qp;
   render();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 })();
 function renderTopbarSkeleton() {
-  $('#topbar').innerHTML = `<div class="logo">${I.drop}</div><div class="tb-title"><div class="tb-name">LabCollect</div><div class="tb-sub">Loading…</div></div>`;
+  $('#topbar').innerHTML = `<img class="logo" src="icons/icon.svg" alt=""><div class="tb-title"><div class="tb-name">LabCollect</div><div class="tb-sub">Loading…</div></div>`;
 }

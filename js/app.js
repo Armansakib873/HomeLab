@@ -24,6 +24,30 @@ const tubeOf = (id, tubes = Store.settings.tubes) => tubes.find((t) => t.id === 
 const initials = (s) => String(s || 'L').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 const debounce = (f, ms = 250) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
 const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+/* Common tests (shown before the A–Z list). Admin can override per test with the "Common test" switch. */
+const COMMON_SHORTS = new Set(['CBC', 'CBC&ESR', 'ESR', 'HB%', 'BLOOD GROUP', 'PLATELET COUNT', 'FBS', 'RBS', 'HBA1C', 'GTT', 'F. LIPID PROFILE', 'R. LIPID PROFILE', 'CREATININE', 'UREA & CREATININE', 'SGPT', 'SGOT', 'LFT', 'ELECTROLYTES', 'URIC ACID', 'CALCIUM', 'TSH', 'T3,T4,TSH', 'FT4', 'CRP', 'VITAMIN D (25-OH)', 'B12', 'FERITIN', 'URINE R/M/E', 'URINE C/S', 'WIDAL TEST', 'DENGUE NS1', 'HBSAG', 'PROTHROMBIN TIME', 'TROPONIN', 'PSA', 'PROLACTIN', 'STOOL R/E + OBT']);
+const isCommon = (t) => (t.common !== undefined && t.common !== '' ? !!t.common : COMMON_SHORTS.has(String(t.short || '').toUpperCase()));
+/* Usage learned from saved bills (cloud bills when the admin is signed in, else this device) */
+let _usage = { key: '', map: new Map() };
+function usageMap() {
+  const bills = Store.bills();
+  const key = bills.length + ':' + (bills[0]?.id || '') + ':' + (bills[0]?.updated || '');
+  if (_usage.key !== key) {
+    const m = new Map();
+    bills.forEach((b) => (b.items || []).forEach((it) => m.set(it.id, (m.get(it.id) || 0) + 1)));
+    _usage = { key, map: m };
+  }
+  return _usage.map;
+}
+/* Order: selected → most used → common → A–Z */
+function smartSort(list, selected = new Set()) {
+  const u = usageMap();
+  return [...list].sort((a, b) =>
+    (selected.has(b.id) - selected.has(a.id)) ||
+    ((u.get(b.id) || 0) - (u.get(a.id) || 0)) ||
+    (isCommon(b) - isCommon(a)) ||
+    byName(a, b));
+}
 const isBool = (v) => /^(y|yes|true|1|✓)$/i.test(String(v).trim());
 
 const ic = (p, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
@@ -66,6 +90,8 @@ const I = {
   copy: ic('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>', 18),
   phone: ic('<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>', 18),
   chat: ic('<path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.4L3 21l2.1-5.6A8.4 8.4 0 1 1 21 11.5z"/>', 18),
+  cart: ic('<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/>'),
+  chev: ic('<path d="m9 18 6-6-6-6"/>', 18),
   wand: ic('<path d="m15 4 5 5M3 21l12-12M14 2v3M19 7h3M17 3l2 2"/>', 18)
 };
 
@@ -191,7 +217,7 @@ const canInstall = () => !isStandalone() && (!!installEvt || isIOS());
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   installEvt = e;
-  if (Store.ready) { renderTopbar(); if (S.page === 'pos') render(); }
+  if (Store.ready && S.page === 'admin') render();
 });
 window.addEventListener('appinstalled', () => {
   installEvt = null;
@@ -202,7 +228,7 @@ function installBanner() {
   if (!canInstall() || localStorage.getItem('lc_install_hide') === '1') return '';
   return `<div class="install-card">
     <img src="icons/icon-192.png" alt="" width="46" height="46">
-    <div class="ic-txt"><b>Install HomeLab</b><span>Opens like an app, full screen, works offline.</span></div>
+    <div class="ic-txt"><b>Install HomeLab</b><span>Home-screen app, full screen, works offline.</span></div>
     <button class="btn pri" data-act="install">Install</button>
     <button class="icon-btn sm plain ic-x" data-act="installHide" aria-label="Dismiss">${I.x}</button>
   </div>`;
@@ -390,16 +416,25 @@ function removeFromCart(id) {
 }
 /* Default accessories: 1 tourniquet when any blood test is billed, 1 media plate per culture (C/S) test.
    Once the user changes an item's quantity by hand, it is no longer auto-managed for this bill. */
-function applyAutoAcc() {
+/* Accessories follow the selected tests automatically:
+   tubes & containers from the tube guide, needle + tourniquet for any blood test, 1 media plate per C/S test.
+   A quantity changed by hand stays as set for this bill ("Reset to auto" restores it). */
+function autoAccQty() {
   const tests = Object.keys(S.cart).map(testById).filter(Boolean);
-  const accIds = new Set(Store.settings.accessories.map((a) => a.id));
-  const auto = {
-    tourniquet: tests.some((t) => tubeOf(t.tube).kind === 'blood') ? 1 : 0,
-    mediaplate: tests.filter((t) => t.plate).length
-  };
-  for (const [id, q] of Object.entries(auto)) {
-    if (accIds.has(id) && !S.accTouched[id]) { if (q) S.acc[id] = q; else delete S.acc[id]; }
-  }
+  const g = computeGuide(tests);
+  const q = {};
+  const add = (id, n) => { if (n > 0) q[id] = (q[id] || 0) + n; };
+  [...g.blood, ...g.other].forEach((x) => { if (x.tube.billAs) add(x.tube.billAs, x.count); });
+  if (g.bloodTubes) { add('needle', 1); add('tourniquet', 1); }
+  add('mediaplate', tests.filter((t) => t.plate).length);
+  return q;
+}
+function applyAutoAcc() {
+  const q = autoAccQty();
+  Store.settings.accessories.forEach((a) => {
+    if (S.accTouched[a.id]) return;
+    if (q[a.id]) S.acc[a.id] = q[a.id]; else delete S.acc[a.id];
+  });
 }
 
 /* Collection guide: tubes needed, draw order, prep, precautions */
@@ -496,19 +531,30 @@ function appBack() {
   if (S.page !== 'pos') { S.page = 'pos'; render(true); return true; }
   return false;
 }
+/* Browsers ignore history entries added without a user tap, so a "guard" entry is added
+   on every tap, as many as Back presses the current screen needs. */
+const NAVH = { guards: 0 };
+function neededGuards() {
+  return NAV.stack.length + (sheetOpen() ? 1 : 0) + ($('#dialog').classList.contains('open') ? 1 : 0) + (S.page === 'admin' && S.sel.size ? 1 : 0) + (S.page !== 'pos' && !NAV.stack.length ? 1 : 0) + 1;
+}
+function ensureGuards() {
+  const need = Math.min(neededGuards(), 12);
+  while (NAVH.guards < need) { history.pushState({ hl: 'guard' }, ''); NAVH.guards++; }
+}
 function initBackHandling() {
   history.replaceState({ hl: 'root' }, '');
-  history.pushState({ hl: 'guard' }, '');
+  ensureGuards();
+  ['click', 'keydown', 'touchend'].forEach((ev) => document.addEventListener(ev, () => setTimeout(ensureGuards, 0), true));
   window.addEventListener('popstate', () => {
-    if (appBack()) { NAV.exitArmed = false; history.pushState({ hl: 'guard' }, ''); return; }
+    NAVH.guards = Math.max(0, NAVH.guards - 1);
+    if (appBack()) { NAV.exitArmed = false; return; }
     if (!NAV.exitArmed) {
       NAV.exitArmed = true;
       toast('Press back again to exit');
-      history.pushState({ hl: 'guard' }, '');
-      setTimeout(() => { NAV.exitArmed = false; }, 2200);
+      setTimeout(() => { NAV.exitArmed = false; }, 2500);
       return;
     }
-    history.back(); // leave the app
+    if (NAVH.guards > 0) { const n = NAVH.guards + 1; NAVH.guards = 0; history.go(-n); }
   });
 }
 function render(scrollTop = false) {
@@ -525,22 +571,24 @@ function mount() {
   if (S.page === 'guide') renderGuideList();
   if (S.page === 'history') renderHistoryList();
   if (S.page === 'admin' && Store.isAdmin()) renderAdminList();
-  if (S.page === 'bill') updateBill();
+  if (S.page === 'bill') { updateBill(); renderPtSug(); }
+  if (S.page === 'receipt') setTimeout(prepareSlip, 300);
 }
 function syncStatus() {
   if (Store.mode === 'local') return { cls: 'local', l: 'Local' };
   return navigator.onLine ? { cls: 'ok', l: 'Cloud' } : { cls: 'off', l: 'Offline' };
 }
 function renderTopbar() {
-  const sub = { pos: Store.settings.tagline || 'Home Sample Collection', bill: 'Review bill', receipt: 'Receipt & collection guide', guide: 'Master test guide', history: 'Bill history', admin: 'Admin console' }[S.page];
+  const sub = { pos: Store.settings.tagline || 'Home Sample Collection', bill: 'Review bill', receipt: 'Requisition slip', guide: 'Master test guide', history: 'Bill history', admin: 'Admin console' }[S.page];
   const back = S.page !== 'pos';
+  const nCart = Object.keys(S.cart).filter(testById).length;
   const st = syncStatus();
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
   $('#topbar').innerHTML = `
     ${back ? `<button class="icon-btn" data-act="back" aria-label="Back" title="Back">${I.back}</button>` : `<img class="logo" src="icons/icon.svg" alt="HomeLab" data-act="home">`}
     <div class="tb-title"><div class="tb-name">${esc(Store.settings.labName)}</div><div class="tb-sub">${esc(sub)}</div></div>
     <span class="pill ${st.cls}" title="${Store.mode === 'local' ? 'Data saved on this device only' : 'Synced with Firebase'}">${st.l}</span>
-    ${canInstall() ? `<button class="icon-btn install-btn" data-act="install" aria-label="Install app" title="Install app">${I.download}</button>` : ''}
+    <button class="icon-btn cart-btn ${nCart ? '' : 'empty'}" data-act="cartGo" aria-label="Open bill (${nCart} tests)" title="Current bill">${I.cart}${nCart ? `<span class="cnt">${nCart}</span>` : ''}</button>
     <button class="icon-btn" data-act="theme" aria-label="Toggle theme">${dark ? I.sun : I.moon}</button>`;
 }
 function renderTabbar() {
@@ -599,9 +647,10 @@ function matchQ(t, q) {
   return q.toLowerCase().split(/\s+/).every((w) => s.includes(w));
 }
 function pagePOS() {
+  S.posAnimated = false;
   const act = Store.tests.filter((t) => t.active !== false);
   const nd = getDrafts().length;
-  return `${installBanner()}${searchBox('q', 'Search test name or code…')}
+  return `${searchBox('q', 'Search test name or code…')}
     ${nd ? `<button class="btn soft block" style="margin-top:10px" data-act="goDrafts">${I.clock} ${nd} saved draft${nd > 1 ? 's' : ''} — tap to continue</button>` : ''}
     <div class="chips" id="posCats">${catChips(S.cat, 'cat', act)}</div>
     <div id="posList"></div>`;
@@ -610,22 +659,25 @@ const posMetaInner = (n) => `<span>${n} tests</span>${Object.keys(S.cart).length
 function renderPOSList() {
   const el = $('#posList');
   if (!el) return;
-  const list = Store.tests.filter((t) => t.active !== false && (S.cat === 'All' || (t.cat || 'Other') === S.cat) && matchQ(t, S.q)).sort(byName);
+  const list = smartSort(Store.tests.filter((t) => t.active !== false && (S.cat === 'All' || (t.cat || 'Other') === S.cat) && matchQ(t, S.q)), new Set(Object.keys(S.cart)));
+  const used = usageMap();
   if (!Store.tests.length) { el.innerHTML = emptyState(I.flask, 'No tests yet', 'Admin: sign in and add tests.'); return; }
   if (!list.length) { el.innerHTML = emptyState(I.search, 'No match', 'Try another name or code.'); return; }
   el.innerHTML = `<div class="list-meta" data-n="${list.length}">${posMetaInner(list.length)}</div>
     <div class="list grid2">${list.map((t, i) => {
       const sel = !!S.cart[t.id];
       const tb = tubeOf(t.tube);
-      return `<div class="titem ${sel ? 'sel' : ''}" data-act="toggle" data-id="${t.id}" style="animation-delay:${Math.min(i, 12) * 18}ms">
+      const n = used.get(t.id) || 0;
+      return `<div class="titem ${sel ? 'sel' : ''}" data-act="toggle" data-id="${t.id}" style="${S.posAnimated ? 'animation:none' : `animation-delay:${Math.min(i, 12) * 16}ms`}">
         <span class="tdot" style="--c:${esc(tb.color)}"></span>
-        <div class="tmain"><div class="tname">${esc(t.name)}</div>
+        <div class="tmain"><div class="tname">${esc(t.name)}${n ? ` <span class="badge pri">${n}×</span>` : isCommon(t) ? ' <span class="badge">Common</span>' : ''}</div>
           <div class="tsub">${t.short && t.short !== t.name ? esc(t.short) + ' · ' : ''}${esc(tb.name)}${num(t.fast) ? ` · <b style="color:#d97706">Fasting ${num(t.fast)}h</b>` : ''}</div></div>
         <button class="tinfo" data-act="info" data-id="${t.id}" aria-label="Details">${I.info}</button>
         <div class="tprice">${money(t.price)}</div>
         <span class="tadd">${sel ? I.check : I.plus}</span>
       </div>`;
     }).join('')}</div>`;
+  S.posAnimated = true;
 }
 
 /* ======================================================================
@@ -639,7 +691,7 @@ function pageBill() {
   const sexBtn = (v) => `<button class="${pt.sex === v ? 'on' : ''}" data-act="sex" data-v="${v}">${v}</button>`;
   return `
   <div class="card">
-    <div class="card-h"><span class="ch-ic">${I.user}</span><h3>Patient</h3><span class="hint">optional</span></div>
+    <div class="card-h"><span class="ch-ic">${I.user}</span><h3>Patient</h3><button class="link-btn" data-act="ptBook">Previous patients</button></div>
     <label class="field"><span>Name</span><input data-in="pt.name" value="${esc(pt.name)}" placeholder="Patient name" autocomplete="off"></label>
     <div class="row2">
       <label class="field"><span>Age</span><input data-in="pt.age" value="${esc(pt.age)}" placeholder="e.g. 45 Y" inputmode="text"></label>
@@ -649,6 +701,7 @@ function pageBill() {
       <label class="field"><span>Phone</span><input data-in="pt.phone" value="${esc(pt.phone)}" placeholder="01XXXXXXXXX" inputmode="tel"></label>
       <label class="field"><span>Ref. Doctor</span><input data-in="pt.ref" value="${esc(pt.ref)}" placeholder="Dr. …"></label>
     </div>
+    <div id="ptSug"></div>
     <label class="field"><span>Collection address</span><input data-in="pt.address" value="${esc(pt.address)}" placeholder="House, road, area"></label>
   </div>
 
@@ -672,14 +725,14 @@ function pageBill() {
     <div class="card-h"><span class="ch-ic">${I.tag}</span><h3>Overall discount</h3>
       <div class="seg"><button class="${S.ovr.t === '%' ? 'on' : ''}" data-act="ovrT" data-v="%">%</button><button class="${S.ovr.t !== '%' ? 'on' : ''}" data-act="ovrT" data-v="amt">${esc(cur())}</button></div></div>
     <label class="field" style="margin:0"><input data-in="ovr" value="${esc(S.ovr.v)}" placeholder="${S.ovr.t === '%' ? 'Discount %' : 'Discount amount'}" inputmode="decimal"></label>
-    <div class="chips" style="padding-bottom:0">${[5, 10, 15, 20, 25, 30].map((p) => `<button class="chip ${S.ovr.t === '%' && num(S.ovr.v) === p ? 'on' : ''}" data-act="ovrQuick" data-v="${p}">${p}%</button>`).join('')}</div>
+    <div class="chips wrap" style="padding-bottom:0">${['', 20, 25, 30, 35, 40].map((p) => `<button class="chip ${(p === '' ? S.ovr.v === '' || S.ovr.v == null : S.ovr.t === '%' && S.ovr.v !== '' && num(S.ovr.v) === p) ? 'on' : ''}" data-act="ovrQuick" data-v="${p}">${p === '' ? 'None' : p + '%'}</button>`).join('')}</div>
     <div class="hint" style="margin-top:8px">Spread into each test's discount above — adjust any test by hand afterwards. Accessories & collection charge are excluded.</div>
   </div>
 
   <div class="card">
-    <div class="card-h"><span class="ch-ic">${I.box}</span><h3>Accessories</h3><button class="btn soft" style="padding:7px 12px" data-act="autoAcc">${I.wand} Auto-fill</button></div>
+    <div class="card-h"><span class="ch-ic">${I.box}</span><h3>Accessories</h3>${Object.keys(S.accTouched).length ? `<button class="link-btn" data-act="accReset">Reset to auto</button>` : '<span class="badge ok">Auto</span>'}</div>
     <div id="tubePrev" class="tubeprev" style="margin-bottom:6px"></div>
-    <div class="hint">Tourniquet (any blood test) and Media Plate (each C/S test) are added automatically — change the quantity anytime.</div>
+    <div class="hint" style="margin-bottom:4px">Added from the selected tests. Change any quantity with − / +.</div>
     ${st.accessories.length ? st.accessories.map((a) => {
       const q = num(S.acc[a.id]);
       return `<div class="acc-row ${q ? 'has' : ''}" id="acc-${esc(a.id)}">
@@ -705,7 +758,7 @@ function pageBill() {
   <div style="display:flex;gap:10px;margin-top:14px">
     <button class="btn danger-soft" data-act="clearCart" aria-label="Clear">${I.trash}</button>
     <button class="btn" data-act="saveDraftNamed">${I.download} Save draft</button>
-    <button class="btn pri lg" style="flex:1" data-act="generate">${I.receipt} ${S.billId ? 'Update receipt' : 'Generate receipt'}</button>
+    <button class="btn pri lg" style="flex:1" data-act="generate">${I.receipt} ${S.billId ? 'Update slip' : 'Generate slip'}</button>
   </div>`;
 }
 function collChips() {
@@ -781,7 +834,7 @@ function generateBill() {
   saveDraft();
   S.bill = bill;
   go('receipt');
-  toast(prev ? 'Receipt updated' : 'Receipt generated', 'ok');
+  toast(prev ? 'Slip updated' : 'Slip generated', 'ok');
 }
 
 /* ======================================================================
@@ -793,12 +846,9 @@ function receiptHTML(b) {
   const p = b.patient || {};
   const T = b.totals;
   return `<div class="d-sec">
-    <div class="d-head"><div class="d-logo">${esc(initials(b.lab.labName))}</div>
-      <div><div class="d-lab">${esc(b.lab.labName)}</div><div class="d-sub">${esc(b.lab.tagline || '')}</div>
-      <div class="d-sub">${esc(b.lab.address || '')}${b.lab.phone ? ' · ' + esc(b.lab.phone) : ''}</div></div></div>
-    <div class="d-title">MONEY RECEIPT</div>
+    <div class="slip-head"><div class="slip-title">Test Requisition Slip</div>
+      <div class="slip-no"><b>${esc(b.no)}</b>${fmtDate(b.date)}</div></div>
     <div class="d-meta">
-      <div><b>Receipt:</b> ${esc(b.no)}</div><div><b>Date:</b> ${fmtDate(b.date)}</div>
       <div><b>Patient:</b> ${esc(p.name || '—')}</div><div><b>Age/Sex:</b> ${esc(p.age || '—')} / ${esc(p.sex || '—')}</div>
       <div><b>Phone:</b> ${esc(p.phone || '—')}</div><div><b>Ref. by:</b> ${esc(p.ref || '—')}</div>
       ${p.address ? `<div style="grid-column:1/-1"><b>Address:</b> ${esc(p.address)}</div>` : ''}
@@ -825,62 +875,76 @@ function receiptHTML(b) {
   </div>`;
 }
 
+/* Notes that repeat across many tests (generic advice) are hidden; only test-specific points remain. */
+let _common = { n: -1, set: new Set() };
+function commonTexts() {
+  if (_common.n === Store.tests.length) return _common.set;
+  const c = new Map();
+  Store.tests.forEach((t) => ['prep', 'prec', 'handle'].forEach((k) => { const v = String(t[k] || '').trim(); if (v) c.set(v, (c.get(v) || 0) + 1); }));
+  _common = { n: Store.tests.length, set: new Set([...c].filter(([, n]) => n >= 4).map(([v]) => v)) };
+  return _common.set;
+}
+const GENERIC_RX = /^(no (fasting|special preparation)( needed| required)?\.?|no preparation\.?|universal precautions.*|avoid hemolysis\.?|—|-)$/i;
+function specificNotes(t) {
+  const cs = commonTexts();
+  const out = [];
+  const add = (label, v) => { v = String(v || '').trim(); if (!v || cs.has(v) || GENERIC_RX.test(v)) return; out.push([label, v]); };
+  if (t.time && !/^any/i.test(t.time)) out.push(['When', t.time]);
+  add('Patient', t.prep); add('Collect', t.prec); add('Handle', t.handle);
+  return out;
+}
+function kitItems(g, tests) {
+  const k = [];
+  const short = (n) => String(n).replace(/\s*\(.*\)\s*/g, '').replace(/ Top$/, '');
+  g.blood.forEach((b) => k.push({ key: 't_' + b.tube.id, q: b.count, l: short(b.tube.name), c: b.tube.color }));
+  g.other.forEach((o) => k.push({ key: 'o_' + o.tube.id, q: o.count, l: short(o.tube.name), c: o.tube.color }));
+  const plates = tests.filter((t) => t.plate).length;
+  if (plates) k.push({ key: 'plate', q: plates, l: 'Media plate' });
+  if (g.bloodTubes) {
+    k.push({ key: 'needle', q: 2, l: 'Needle + holder (1 spare)' }, { key: 'tq', q: 1, l: 'Tourniquet' }, { key: 'swab', q: 2, l: 'Alcohol swabs' },
+      { key: 'cotton', q: 1, l: 'Cotton & plaster' }, { key: 'gloves', q: 2, l: 'Gloves (pairs)' }, { key: 'sharps', q: 1, l: 'Sharps box' });
+  }
+  const containers = g.bloodTubes + g.other.reduce((s, o) => s + o.count, 0) + plates;
+  if (containers) k.push({ key: 'labels', q: containers, l: 'Labels' });
+  if (g.blood.some((b) => b.tube.id === 'culture')) k.push({ key: 'chx', q: 1, l: 'Chlorhexidine prep' });
+  if (g.cold) k.push({ key: 'ice', q: 1, l: 'Ice pack / cool box' });
+  if (g.light) k.push({ key: 'foil', q: 1, l: 'Foil / dark bag' });
+  return k;
+}
+const kitKey = (b) => 'lc_kit_' + b.id;
+const kitDone = (b) => { try { return new Set(JSON.parse(localStorage.getItem(kitKey(b))) || []); } catch (_) { return new Set(); } };
 function guideHTML(b) {
-  const g = computeGuide(b.tests, b.tubes || Store.settings.tubes);
-  const p = b.patient || {};
-  const kit = kitList(g);
-  const fastBox = g.fast
-    ? `<div class="alert warn"><b>⚠ FASTING REQUIRED: ${g.fast} hours</b> (water allowed).<br>${g.fastTests.map(esc).join(' · ')}<br>Confirm last meal time with the patient before collection.</div>`
-    : `<div class="alert ok"><b>✓ No fasting required</b> for the selected tests.</div>`;
-  return `<div class="d-sec">
-    <div class="d-head"><div class="d-logo">${I.drop}</div>
-      <div><div class="d-lab">Sample Collection Guide</div><div class="d-sub">${esc(b.no)} · ${esc(p.name || 'Patient')} ${p.age ? '· ' + esc(p.age) : ''} ${p.sex ? '· ' + esc(p.sex) : ''}</div>
-      <div class="d-sub">${p.address ? esc(p.address) : ''}${p.phone ? ' · ' + esc(p.phone) : ''}</div></div></div>
-
-    ${fastBox}
-    ${g.timed.length ? `<div class="alert info"><b>⏰ Timing</b><ul>${g.timed.map((t) => `<li><b>${esc(t.name)}:</b> ${esc(t.time)}</li>`).join('')}</ul></div>` : ''}
-    ${g.urgent ? `<div class="alert warn"><b>🚨 URGENT sample</b> — deliver to lab immediately after collection.</div>` : ''}
-    ${g.noFridge.length ? `<div class="alert warn"><b>Do NOT refrigerate:</b> ${g.noFridge.map(esc).join(', ')}</div>` : ''}
-    ${g.light ? `<div class="alert info"><b>Light-sensitive</b> — wrap the tube in foil / keep in a dark bag.</div>` : ''}
-
-    ${g.blood.length ? `<div class="d-sub-h">Blood tubes — in order of draw (${g.bloodTubes} tube${g.bloodTubes > 1 ? 's' : ''})</div>
-    <table><thead><tr><th>Order</th><th>Tube</th><th class="c">Qty</th><th class="c">Invert</th><th>Tests</th></tr></thead><tbody>
-      ${g.blood.map((x, i) => `<tr><td class="c"><span class="order">${i + 1}</span></td>
-        <td><span class="tswatch" style="background:${esc(x.tube.color)}"></span><b>${esc(x.tube.name)}</b><br><span class="muted">${esc(x.tube.additive || '')}</span></td>
-        <td class="c big">${x.count}</td><td class="c">${esc(x.tube.inversions || '—')}</td>
-        <td>${x.tests.map(esc).join(', ')}${x.tube.note ? `<br><span class="muted">${esc(x.tube.note)}</span>` : ''}</td></tr>`).join('')}
-    </tbody></table>` : ''}
-
-    ${g.other.length ? `<div class="d-sub-h">Other specimens</div>
-    <table><thead><tr><th>Container</th><th class="c">Qty</th><th>Tests</th></tr></thead><tbody>
-      ${g.other.map((x) => `<tr><td><span class="tswatch" style="background:${esc(x.tube.color)}"></span><b>${esc(x.tube.name)}</b></td><td class="c big">${x.count}</td>
-        <td>${x.tests.map(esc).join(', ')}${x.tube.note ? `<br><span class="muted">${esc(x.tube.note)}</span>` : ''}</td></tr>`).join('')}
-    </tbody></table>` : ''}
-
-    ${g.service.length ? `<div class="d-sub-h">No specimen needed (service / bedside)</div><div>${g.service.map(esc).join(', ')}</div>` : ''}
-
-    <div class="d-sub-h">Collection kit checklist</div>
-    <div class="kit">${kit.map((k) => `<div>${esc(k)}</div>`).join('')}</div>
-
-    ${g.notes.length ? `<div class="d-sub-h">Test-specific instructions</div>
-      ${g.notes.map((t) => `<div class="tn"><b>${esc(t.name)}</b>
-        ${t.prep ? `<div><span class="muted">Patient prep:</span> ${esc(t.prep)}</div>` : ''}
-        ${t.prec ? `<div><span class="muted">Precaution:</span> ${esc(t.prec)}</div>` : ''}
-        ${t.handle ? `<div><span class="muted">Handling:</span> ${esc(t.handle)}</div>` : ''}</div>`).join('')}` : ''}
-
-    <div class="d-sub-h">Standard procedure</div>
-    <ul>
-      <li>Verify patient identity with 2 identifiers (name + phone/age) and match with this receipt.</li>
-      <li>Hand hygiene, wear gloves. Seat or lay the patient; ask about fainting history and anticoagulants.</li>
-      <li>Tourniquet 7–10 cm above site, release within 1 minute. No fist pumping.</li>
-      <li>Clean site with 70% alcohol, let it air-dry. Do not re-touch the site.</li>
-      <li>Fill tubes in the order shown above; invert each tube gently the stated number of times. Never shake.</li>
-      <li>Release tourniquet before removing needle; apply pressure 2–3 min. Discard sharps immediately.</li>
-      <li>Label every tube in front of the patient: name, age/sex, date/time, receipt no., collector initials.</li>
-      <li>Keep tubes upright in a rack / box; deliver to the lab within 2 hours unless stated otherwise.</li>
-    </ul>
-    <div class="d-foot">Generated by ${esc(b.lab.labName)} · ${fmtDate(b.date)}</div>
-  </div>`;
+  const tests = b.tests || [];
+  const g = computeGuide(tests, b.tubes || Store.settings.tubes);
+  const kit = kitItems(g, tests);
+  const done = kitDone(b);
+  const nDone = kit.filter((x) => done.has(x.key)).length;
+  const notes = tests.map((t) => ({ t, n: specificNotes(t) })).filter((x) => x.n.length);
+  const tubeWord = `${g.bloodTubes} tube${g.bloodTubes === 1 ? '' : 's'}`;
+  const sum = [g.bloodTubes ? tubeWord : '', g.other.length ? `${g.other.reduce((s, o) => s + o.count, 0)} container` : '', g.fast ? `fasting ${g.fast} h` : 'no fasting'].filter(Boolean).join(' · ');
+  const flags = [
+    g.fast ? `<span class="flag warn">${I.clock} Fasting ${g.fast} h — ${esc(g.fastTests.map((x) => x.replace(/ \(\d+ h\)$/, '')).join(', '))}</span>` : `<span class="flag ok">${I.check} No fasting</span>`,
+    g.urgent ? `<span class="flag bad">${I.alert} Urgent — deliver immediately</span>` : '',
+    g.noFridge.length ? `<span class="flag warn">Do not refrigerate: ${esc(g.noFridge.join(', '))}</span>` : '',
+    g.light ? '<span class="flag">Protect from light</span>' : '',
+    g.cold ? '<span class="flag">Keep on ice</span>' : '',
+    g.service.length ? `<span class="flag">No specimen: ${esc(g.service.join(', '))}</span>` : ''
+  ].join('');
+  const row = (x, i) => `<div class="draw-row">
+      <span class="n">${i === null ? '•' : i + 1}</span><span class="tubeico" style="--c:${esc(x.tube.color)}"></span>
+      <div><b>${esc(x.tube.name)}</b><small>${esc(x.tests.join(', '))}</small></div>
+      <div class="q">×${x.count}${x.tube.inversions && x.tube.inversions !== '—' ? `<small>invert ${esc(x.tube.inversions)}</small>` : ''}</div></div>`;
+  return `<details class="guide" ${S.guideOpen ? 'open' : ''} data-guide>
+    <summary><span class="g-ic">${I.flask}</span><span class="g-t"><b>Collection guide</b><small>${esc(sum)} · tap to ${S.guideOpen ? 'close' : 'open'}</small></span><span class="chev">${I.chev}</span></summary>
+    <div class="g-body">
+      <div class="flags">${flags}</div>
+      ${g.blood.length ? `<div class="g-h">Draw in this order<small>${tubeWord}</small></div><div class="draw">${g.blood.map(row).join('')}</div>` : ''}
+      ${g.other.length ? `<div class="g-h">Other specimens</div><div class="draw">${g.other.map((x) => row(x, null)).join('')}</div>` : ''}
+      ${kit.length ? `<div class="g-h">Pack the kit<small id="kitCount">${nDone}/${kit.length} packed</small></div>
+      <div class="kit-grid">${kit.map((x) => `<button class="kit-tile ${done.has(x.key) ? 'done' : ''}" data-act="kit" data-k="${x.key}" data-b="${b.id}">
+        ${x.c ? `<span class="kcap" style="--c:${esc(x.c)}"></span>` : ''}<span class="kq">${x.q}</span><span class="kl">${esc(x.l)}</span><span class="kc">${I.check}</span></button>`).join('')}</div>` : ''}
+      ${notes.length ? `<div class="g-h">Test-specific points</div>${notes.map(({ t, n }) => `<div class="gn"><b>${esc(t.short || t.name)}</b><ul>${n.map(([l, v]) => `<li><b>${l}:</b> ${esc(v)}</li>`).join('')}</ul></div>`).join('')}` : ''}
+    </div></details>`;
 }
 
 function docHTML(b) {
@@ -899,16 +963,47 @@ function pageReceipt() {
     </div>
     <div class="doc-wrap">${docHTML(b)}</div>
     <div class="rx-more">
-      ${b.patient?.phone ? `<button class="btn" data-act="call" data-v="${esc(b.patient.phone)}">${I.phone} Call</button>
-      <button class="btn wa" data-act="whatsapp" data-id="${b.id}">${I.chat} WhatsApp</button>` : ''}
-      ${navigator.share ? `<button class="btn" data-act="exShare">${I.share} Share</button>` : ''}
+      <button class="btn wa" data-act="whatsapp" data-id="${b.id}">${I.chat} Send slip</button>
+      ${b.patient?.phone ? `<button class="btn" data-act="call" data-v="${esc(b.patient.phone)}">${I.phone} Call</button>` : ''}
       <button class="btn" data-act="editBill" data-id="${b.id}">${I.edit} Edit</button>
       <button class="btn" data-act="dupBill" data-id="${b.id}">${I.copy} Repeat</button>
       <button class="btn danger-soft" data-act="delBill" data-id="${b.id}" aria-label="Delete bill">${I.trash}</button>
     </div>
     <button class="btn pri block lg" style="margin-top:10px" data-act="newBill">${I.plus} New bill</button>
-    <div class="sec-title">${I.drop.replace('width="20" height="20"', 'width="14" height="14"')} Collection guide — for collector (app only, not printed)</div>
-    <div class="doc-wrap" style="margin-top:8px"><div class="doc">${guideHTML(b)}</div></div>`;
+    ${guideHTML(b)}`;
+}
+
+/* ---------- previous patients (from saved bills) ---------- */
+function patientList() {
+  const m = new Map();
+  Store.bills().forEach((b) => {
+    const p = b.patient || {};
+    if (!p.name && !p.phone) return;
+    const key = String(p.phone || '').replace(/\D/g, '') || String(p.name).trim().toLowerCase();
+    if (!m.has(key)) m.set(key, { name: p.name || '', age: p.age || '', sex: p.sex || '', phone: p.phone || '', address: p.address || '', ref: p.ref || '', last: b.date, visits: 0 });
+    m.get(key).visits++;
+  });
+  return [...m.values()];
+}
+const ptOpt = (p) => `<button class="pt-opt" data-act="pickPt" data-p="${esc(JSON.stringify(p))}">
+  <span class="pt-av">${esc(initials(p.name || '?'))}</span>
+  <span style="flex:1;min-width:0"><b>${esc(p.name || 'No name')}</b><small>${esc([p.phone, p.age, p.sex].filter(Boolean).join(' · '))}${p.address ? ' · ' + esc(p.address) : ''}</small></span>
+  <span class="badge">${p.visits} visit${p.visits > 1 ? 's' : ''}</span></button>`;
+function renderPtSug() {
+  const el = $('#ptSug'); if (!el) return;
+  const qn = String(S.pt.name || '').trim().toLowerCase();
+  const qp = String(S.pt.phone || '').replace(/\D/g, '');
+  if (qn.length < 2 && qp.length < 3) { el.innerHTML = ''; return; }
+  const list = patientList().filter((p) =>
+    ((qn.length >= 2 && p.name.toLowerCase().includes(qn)) || (qp.length >= 3 && p.phone.replace(/\D/g, '').includes(qp))) &&
+    !(p.name === S.pt.name && p.phone === S.pt.phone)).slice(0, 4);
+  el.innerHTML = list.length ? `<div class="pt-sug">${list.map(ptOpt).join('')}</div>` : '';
+}
+function renderPtBook() {
+  const el = $('#ptList'); if (!el) return;
+  const q = String(S.psq || '').toLowerCase();
+  const list = patientList().filter((p) => !q || `${p.name} ${p.phone} ${p.address}`.toLowerCase().includes(q)).slice(0, 100);
+  el.innerHTML = list.length ? `<div class="pt-sug" style="margin:0">${list.map(ptOpt).join('')}</div>` : emptyState(I.user, 'No saved patients yet', 'Patients appear here after their first slip.');
 }
 
 /* ---------- receipt extra actions ---------- */
@@ -953,7 +1048,7 @@ async function duplicateBill(b) {
 async function deleteBillUI(b) {
   const ok = await confirmDlg(`Delete receipt ${esc(b.no)}?`, 'It will be removed from bill history on this device. This cannot be undone.', 'Delete', true);
   if (!ok) return;
-  Store.deleteBill(b.id);
+  try { await Store.deleteBill(b.id); } catch (e) { toast('Removed here; cloud copy needs admin sign-in', 'err'); }
   if (S.billId === b.id) { S.billId = null; S.billNo = null; saveDraft(); }
   S.bill = null;
   toast('Receipt deleted', 'ok');
@@ -1007,8 +1102,8 @@ async function exportBillXLS() {
   const b = S.bill, p = b.patient || {}, T = b.totals;
   const wb = XLSX.utils.book_new();
   const r = [
-    [b.lab.labName], [b.lab.address || ''], [],
-    ['Receipt No', b.no, '', 'Date', fmtDate(b.date)],
+    ['Test Requisition Slip'], [],
+    ['Slip No', b.no, '', 'Date', fmtDate(b.date)],
     ['Patient', p.name || '', '', 'Age/Sex', `${p.age || ''} / ${p.sex || ''}`],
     ['Phone', p.phone || '', '', 'Ref. Doctor', p.ref || ''],
     ['Address', p.address || ''], [],
@@ -1021,7 +1116,7 @@ async function exportBillXLS() {
     ['', '', `Paid (${b.payMode})`, '', '', T.paid], ['', '', 'Due', '', '', T.due]);
   const ws = XLSX.utils.aoa_to_sheet(r);
   ws['!cols'] = [{ wch: 6 }, { wch: 10 }, { wch: 40 }, { wch: 12 }, { wch: 12 }, { wch: 12 }];
-  XLSX.utils.book_append_sheet(wb, ws, 'Receipt');
+  XLSX.utils.book_append_sheet(wb, ws, 'Requisition Slip');
 
 
   XLSX.writeFile(wb, `${fileSafe(b.no)}_${fileSafe(p.name || 'patient')}.xlsx`);
@@ -1031,16 +1126,28 @@ function exportPrint() {
   $('#printArea').innerHTML = docHTML(S.bill).replace('id="doc"', '');
   setTimeout(() => window.print(), 50);
 }
-async function exportShare() {
-  const cv = await docCanvas();
-  const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92));
-  const file = new File([blob], exportName('jpg'), { type: 'image/jpeg' });
+let slipCache = null;
+function prepareSlip() {
+  if (!S.bill || !$('#doc')) return;
+  const id = S.bill.id + (S.bill.updated || '');
+  if (slipCache && slipCache.id === id) return;
+  slipCache = { id, p: docCanvas().then((cv) => new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92))).then((blob) => new File([blob], exportName('jpg'), { type: 'image/jpeg' })) };
+  slipCache.p.catch(() => { slipCache = null; });
+}
+async function slipFile() { prepareSlip(); return slipCache.p; }
+async function exportShare(toWhatsApp = false) {
+  const file = await slipFile();
+  const text = `Test Requisition Slip ${S.bill.no}`;
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    await navigator.share({ files: [file], title: `Receipt ${S.bill.no}` }).catch(() => {});
-  } else {
-    downloadBlob(blob, file.name);
-    toast('Sharing not supported — image downloaded');
+    if (toWhatsApp) toast('Choose WhatsApp in the share menu');
+    await navigator.share({ files: [file], title: text, text }).catch(() => {});
+    return;
   }
+  downloadBlob(file, file.name);
+  if (toWhatsApp) {
+    window.open(`https://wa.me/${waNumber(S.bill.patient?.phone)}?text=${encodeURIComponent(text + ' (image attached)')}`, '_blank', 'noopener');
+    toast('Slip image downloaded — attach it in the WhatsApp chat');
+  } else toast('Sharing not supported here — image downloaded');
 }
 
 /* ======================================================================
@@ -1053,7 +1160,7 @@ function pageGuide() {
 }
 function renderGuideList() {
   const el = $('#guideList'); if (!el) return;
-  const list = Store.tests.filter((t) => (S.gcat === 'All' || (t.cat || 'Other') === S.gcat) && matchQ(t, S.gq)).sort(byName);
+  const list = smartSort(Store.tests.filter((t) => (S.gcat === 'All' || (t.cat || 'Other') === S.gcat) && matchQ(t, S.gq)));
   if (!list.length) { el.innerHTML = emptyState(I.book, 'Nothing found', 'Try a different search.'); return; }
   el.innerHTML = `<div class="list-meta"><span>${list.length} tests</span></div><div class="list grid2">${list.map((t, i) => {
     const tb = tubeOf(t.tube);
@@ -1176,7 +1283,7 @@ async function exportBillsXLS(btn) {
 function pageAdmin() {
   if (!Store.isAdmin()) {
     const fbm = Store.mode === 'firebase';
-    return `<div class="login">
+    return `${installBanner()}<div class="login">
       <div class="lg-ic">${I.lock}</div>
       <h2>Admin access</h2>
       <p>Sign in to add, edit or delete tests and change settings.</p>
@@ -1191,7 +1298,7 @@ function pageAdmin() {
   }
   const tests = Store.tests;
   const active = tests.filter((t) => t.active !== false).length;
-  return `
+  return `${installBanner()}
     <div class="stats">
       <div class="stat"><b>${tests.length}</b><span>Total tests</span></div>
       <div class="stat"><b>${active}</b><span>Active</span></div>
@@ -1215,7 +1322,7 @@ function pageAdmin() {
     </div>`;
 }
 function adminFiltered() {
-  return Store.tests.filter((t) => (S.acat === 'All' || (t.cat || 'Other') === S.acat) && matchQ(t, S.aq)).sort(byName);
+  return smartSort(Store.tests.filter((t) => (S.acat === 'All' || (t.cat || 'Other') === S.acat) && matchQ(t, S.aq)), S.sel);
 }
 function renderAdminList() {
   const el = $('#adminList'); if (!el) return;
@@ -1260,6 +1367,7 @@ function testFormHTML(t = {}) {
         <label class="field"><span>Short name / abbreviation</span><input name="short" value="${v('short')}" placeholder="e.g. CBC, FBS, URINE C/S"></label>
         <label class="field"><span>Category</span><input name="cat" list="catList" value="${v('cat')}" placeholder="Choose or type new"><datalist id="catList">${cats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist></label>
         <label class="toggle"><input type="checkbox" name="active" ${t.active !== false ? 'checked' : ''}><span class="sw"></span><span class="tl">Active<small>Inactive tests are hidden from billing</small></span></label>
+        <label class="toggle"><input type="checkbox" name="common" ${isCommon(t) ? 'checked' : ''}><span class="sw"></span><span class="tl">Common test<small>Listed near the top, after the most-used tests</small></span></label>
       </div>
       <div class="fgroup"><div class="flabel">Sample & collection</div>
         <div class="field"><span>Collection tube / container</span></div>
@@ -1302,6 +1410,7 @@ async function submitTestForm(form, btn) {
   t.sep = fd.get('sep') === 'on';
   t.plate = fd.get('plate') === 'on';
   t.active = fd.get('active') === 'on';
+  t.common = fd.get('common') === 'on';
   if (!t.name) { toast('Test name is required', 'err'); return; }
   if (t.code) {
     const clash = Store.tests.find((x) => x.id !== id && String(x.code || '').toUpperCase() === t.code.toUpperCase());
@@ -1589,7 +1698,7 @@ const ACT = {
   back: () => appBack(),
   home: () => go('pos'),
   call: (el) => { location.href = 'tel:' + el.dataset.v; },
-  whatsapp: (el) => { const b = billFor(el.dataset.id); if (b) window.open(waLink(b), '_blank', 'noopener'); },
+  whatsapp: (el) => busy(el, () => exportShare(true)),
   dupBill: (el) => { const b = billFor(el.dataset.id); if (b) duplicateBill(b); },
   delBill: (el) => { const b = billFor(el.dataset.id); if (b) deleteBillUI(b); },
   theme: () => {
@@ -1597,7 +1706,7 @@ const ACT = {
     const nt = d.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     d.setAttribute('data-theme', nt);
     localStorage.setItem('lc_theme', nt);
-    $('meta[name=theme-color]').setAttribute('content', nt === 'dark' ? '#0a0d17' : '#4f46e5');
+    $('meta[name=theme-color]').setAttribute('content', nt === 'dark' ? '#0e0f11' : '#ffffff');
     renderTopbar();
   },
   closeSheet: () => closeSheet(),
@@ -1613,8 +1722,9 @@ const ACT = {
     $('.tadd', el).innerHTML = S.cart[id] ? I.check : I.plus;
     if (navigator.vibrate) navigator.vibrate(8);
     renderBottom();
-    const meta = $('#posList .list-meta');
-    if (meta) meta.innerHTML = posMetaInner(meta.dataset.n);
+    renderPOSList();
+    renderTopbar();
+    const cb = $('.cart-btn'); if (cb) { cb.classList.remove('bump'); void cb.offsetWidth; cb.classList.add('bump'); }
   },
   info: (el) => openTestDetail(el.dataset.id),
   toggleFromSheet: (el) => {
@@ -1634,15 +1744,40 @@ const ACT = {
   idt: (el) => { const c = S.cart[el.dataset.id]; c.dt = c.dt === '%' ? 'amt' : '%'; el.textContent = c.dt === '%' ? '%' : cur(); saveDraft(); updateBill(); },
   rmItem: (el) => { removeFromCart(el.dataset.id); saveDraft(); render(); },
   ovrT: (el) => { if (S.ovr.t === el.dataset.v) return; S.ovr = { t: el.dataset.v, v: '' }; applyOverall(); saveDraft(); render(); },
-  ovrQuick: (el) => { const v = el.dataset.v; S.ovr = { t: '%', v: num(S.ovr.v) === num(v) && S.ovr.t === '%' ? '' : v }; applyOverall(); saveDraft(); render(); },
+  ovrQuick: (el) => { const v = el.dataset.v; S.ovr = { t: '%', v: v !== '' && S.ovr.t === '%' && S.ovr.v !== '' && num(S.ovr.v) === num(v) ? '' : v }; applyOverall(); saveDraft(); render(); },
   accP: (el) => { S.accTouched[el.dataset.id] = true; S.acc[el.dataset.id] = num(S.acc[el.dataset.id]) + 1; saveDraft(); refreshAcc(el.dataset.id); },
   accM: (el) => { S.accTouched[el.dataset.id] = true; S.acc[el.dataset.id] = Math.max(0, num(S.acc[el.dataset.id]) - 1); saveDraft(); refreshAcc(el.dataset.id); },
-  autoAcc: () => autoFillAccessories(),
+  accReset: () => { S.accTouched = {}; applyAutoAcc(); saveDraft(); render(); toast('Accessories reset to automatic', 'ok'); },
   coll: (el) => { S.coll = String(el.dataset.v); saveDraft(); $('#collChips').innerHTML = collChips(); const i = $('[data-in="coll"]'); if (i) i.value = S.coll; updateBill(); },
   payMode: (el) => { S.pay.mode = el.dataset.v; saveDraft(); $$('[data-act="payMode"]').forEach((c) => c.classList.toggle('on', c.dataset.v === S.pay.mode)); updateBill(); },
   generate: () => generateBill(),
   install: () => doInstall(),
-  installHide: () => { localStorage.setItem('lc_install_hide', '1'); render(); toast('You can still install from the ⬇ button at the top'); },
+  kit: (el) => {
+    const b = billFor(el.dataset.b); if (!b) return;
+    const d = kitDone(b);
+    d.has(el.dataset.k) ? d.delete(el.dataset.k) : d.add(el.dataset.k);
+    localStorage.setItem(kitKey(b), JSON.stringify([...d]));
+    el.classList.toggle('done', d.has(el.dataset.k));
+    const all = $('.kit-tile', el.parentElement);
+    const c = $('#kitCount'); if (c) c.textContent = `${all.filter((x) => x.classList.contains('done')).length}/${all.length} packed`;
+    if (navigator.vibrate) navigator.vibrate(6);
+  },
+  ptBook: () => { S.psq = ''; openSheet(`<div class="sheet-head"><h3>Previous patients</h3><button class="icon-btn" data-act="closeSheet">${I.x}</button></div>
+    ${searchBox('psq', 'Search name, phone, address…')}<div id="ptList" style="margin-top:10px"></div>`); renderPtBook(); },
+  pickPt: (el) => {
+    const p = JSON.parse(el.dataset.p);
+    S.pt = { name: p.name, age: p.age, sex: p.sex, phone: p.phone, address: p.address, ref: p.ref };
+    saveDraft();
+    if (sheetOpen()) closeSheet();
+    render();
+    toast(`${p.name || 'Patient'} filled in`, 'ok');
+  },
+  cartGo: () => {
+    if (Object.keys(S.cart).filter(testById).length) { go('bill'); return; }
+    if (getDrafts().length) { go('history'); toast('No open bill — pick a saved draft'); return; }
+    toast('No tests selected yet');
+  },
+  installHide: () => { localStorage.setItem('lc_install_hide', '1'); render(); toast('Hidden. Clear site data to show it again.'); },
   saveDraftNamed: () => saveNamedDraft(),
   goDrafts: () => go('history'),
   openDraft: (el) => resumeDraft(el.dataset.id),
@@ -1655,7 +1790,7 @@ const ACT = {
   exJpg: (el) => busy(el, exportJPG),
   exPdf: (el) => busy(el, exportPDF),
   exXls: (el) => busy(el, exportBillXLS),
-  exShare: (el) => busy(el, exportShare),
+  exShare: (el) => busy(el, () => exportShare(false)),
   newBill: () => { resetDraft(); S.bill = null; go('pos', { reset: true }); },
 
   /* Guide */
@@ -1717,7 +1852,7 @@ function syncDiscInputs() {
     const i = $(`[data-in="idisc"][data-id="${id}"]`); if (i) i.value = c.d;
     const b = $(`[data-act="idt"][data-id="${id}"]`); if (b) b.textContent = c.dt === '%' ? '%' : cur();
   });
-  $('[data-act="ovrQuick"]').forEach((ch) => ch.classList.toggle('on', S.ovr.t === '%' && S.ovr.v !== '' && num(S.ovr.v) === num(ch.dataset.v)));
+  $$('[data-act="ovrQuick"]').forEach((ch) => ch.classList.toggle('on', ch.dataset.v === '' ? S.ovr.v === '' : S.ovr.t === '%' && S.ovr.v !== '' && num(S.ovr.v) === num(ch.dataset.v)));
 }
 function refreshAcc(id) {
   const row = document.getElementById('acc-' + id);
@@ -1745,14 +1880,23 @@ document.addEventListener('input', (e) => {
     case 'gq': S.gq = v; renderGuideList(); break;
     case 'aq': S.aq = v; renderAdminList(); break;
     case 'hq': S.hq = v; renderHistoryList(); break;
+    case 'psq': S.psq = v; renderPtBook(); break;
     case 'idisc': if (S.cart[el.dataset.id]) S.cart[el.dataset.id].d = v; saveDraft(); updateBill(); break;
     case 'ovr': S.ovr.v = v; applyOverall(); syncDiscInputs(); saveDraft(); updateBill(); break;
     case 'coll': S.coll = v; saveDraft(); $('#collChips').innerHTML = collChips(); updateBill(); break;
     case 'paid': S.pay.paid = v; saveDraft(); updateBill(); break;
     default:
-      if (k.startsWith('pt.')) { S.pt[k.slice(3)] = v; saveDraft(); }
+      if (k.startsWith('pt.')) { S.pt[k.slice(3)] = v; saveDraft(); if (k === 'pt.name' || k === 'pt.phone') renderPtSug(); }
   }
 });
+
+document.addEventListener('toggle', (e) => {
+  if (e.target.matches && e.target.matches('[data-guide]')) {
+    S.guideOpen = e.target.open;
+    const sm = e.target.querySelector('.g-t small');
+    if (sm) sm.textContent = sm.textContent.replace(/tap to (open|close)$/, 'tap to ' + (S.guideOpen ? 'close' : 'open'));
+  }
+}, true);
 
 document.addEventListener('submit', (e) => {
   const f = e.target;

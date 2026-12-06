@@ -25,6 +25,16 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Requisition slips (bills): anyone using the app can ADD a new slip;
+    // only the admin can read, change or delete slips (they hold patient details).
+    match /hc_bills/{billId} {
+      allow create: if isAdmin() || (request.resource.data.no is string
+        && request.resource.data.items is list
+        && request.resource.data.items.size() <= 100
+        && request.resource.data.totals is map);
+      allow read, update, delete: if isAdmin();
+    }
+
     // Everything else locked
     match /{document=**} {
       allow read, write: if false;

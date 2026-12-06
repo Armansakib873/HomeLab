@@ -1,5 +1,5 @@
 /* HomeLab service worker — offline app shell. Bump VERSION after changing app files. */
-const VERSION = 'homelab-v7';
+const VERSION = 'homelab-v8';
 const SHELL = [
   './', './index.html', './manifest.json',
   './css/styles.css',

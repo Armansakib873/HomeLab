@@ -12,8 +12,10 @@ const Store = (() => {
     tests: [],
     settings: mergeSettings(null),
     user: null,         // admin user when signed in
-    error: null
+    error: null,
+    cloudBills: null   // admin only: all bills from Firestore (hc_bills)
   };
+  let billsUnsub = null;
 
   function mergeSettings(s) {
     const base = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -88,6 +90,7 @@ const Store = (() => {
     authM.onAuthStateChanged(auth, (u) => {
       if (u && !isAdminEmail(u.email)) { authM.signOut(auth); state.user = null; }
       else state.user = u ? { email: u.email, uid: u.uid } : null;
+      watchBills();
       emit();
     });
   }
@@ -200,18 +203,63 @@ const Store = (() => {
   }
 
   /* ---------------- bills (this device) ---------------- */
-  function bills() { try { return JSON.parse(localStorage.getItem(LS.bills)) || []; } catch (_) { return []; } }
-  function saveBill(b) {
-    const all = bills();
+  /* Bills: every bill is kept on this device AND sent to Firestore (hc_bills).
+     Anyone can add a new bill; only the signed-in admin can read all bills, change or delete them.
+     When the admin signs in, bills made on this device that are not yet in the cloud are uploaded. */
+  const localBills = () => { try { return JSON.parse(localStorage.getItem(LS.bills)) || []; } catch (_) { return []; } };
+  const putLocal = (all) => localStorage.setItem(LS.bills, JSON.stringify(all.slice(0, 1000)));
+  const byDate = (a, b) => (b.date || '').localeCompare(a.date || '');
+  function bills() {
+    const local = localBills();
+    if (!state.cloudBills) return local;
+    const map = new Map(local.map((b) => [b.id, b]));
+    state.cloudBills.forEach((b) => map.set(b.id, { ...b, synced: true }));
+    return [...map.values()].sort(byDate);
+  }
+  function setLocal(b) {
+    const all = localBills();
     const i = all.findIndex((x) => x.id === b.id);
     if (i >= 0) all[i] = b; else all.unshift(b);
-    localStorage.setItem(LS.bills, JSON.stringify(all.slice(0, 1000)));
+    putLocal(all);
   }
-  function deleteBill(id) { localStorage.setItem(LS.bills, JSON.stringify(bills().filter((b) => b.id !== id))); }
+  async function pushBill(b) {
+    if (state.mode !== 'firebase' || !fb) return false;
+    const { synced, ...data } = b;
+    await fb.fs.setDoc(fb.fs.doc(fb.db, 'hc_bills', b.id), clean(data));
+    setLocal({ ...b, synced: true });
+    return true;
+  }
+  function saveBill(b) {
+    setLocal({ ...b, synced: false });
+    pushBill(b).catch((e) => console.warn('Bill saved on this device; cloud sync pending:', e.code || e.message));
+  }
+  async function deleteBill(id) {
+    putLocal(localBills().filter((b) => b.id !== id));
+    if (state.mode === 'firebase' && state.user) await fb.fs.deleteDoc(fb.fs.doc(fb.db, 'hc_bills', id));
+    emit();
+  }
   function importBills(list) {
-    const map = new Map(bills().map((b) => [b.id, b]));
-    list.forEach((b) => b && b.id && map.set(b.id, b));
-    localStorage.setItem(LS.bills, JSON.stringify([...map.values()].sort((a, b) => (b.date || '').localeCompare(a.date || ''))));
+    const map = new Map(localBills().map((b) => [b.id, b]));
+    list.forEach((b) => b && b.id && map.set(b.id, { ...b, synced: false }));
+    putLocal([...map.values()].sort(byDate));
+    if (state.user) syncLocalBills();
+  }
+  async function syncLocalBills() {
+    const pending = localBills().filter((b) => !b.synced);
+    for (const b of pending) { try { await pushBill(b); } catch (e) { console.warn('sync failed', b.no, e.code); } }
+    return pending.length;
+  }
+  function watchBills() {
+    if (billsUnsub) { billsUnsub(); billsUnsub = null; }
+    state.cloudBills = null;
+    if (state.mode !== 'firebase' || !state.user) return;
+    const { fs, db } = fb;
+    const q = fs.query(fs.collection(db, 'hc_bills'), fs.orderBy('date', 'desc'), fs.limit(2000));
+    billsUnsub = fs.onSnapshot(q, (snap) => {
+      state.cloudBills = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+      emit();
+    }, (err) => { console.warn('bills listener', err.code); state.cloudBills = null; emit(); });
+    syncLocalBills().then((n) => { if (n) emit(); });
   }
   function nextInvoiceNo() {
     const d = new Date();
@@ -236,6 +284,9 @@ const Store = (() => {
     get error() { return state.error; },
     get usingSeed() { return !!state.usingSeed; },
     isAdmin: () => !!state.user,
+    get cloudBillsReady() { return !!state.cloudBills; },
+    syncLocalBills,
+    pendingBills: () => localBills().filter((b) => !b.synced).length,
     firebaseConfigured
   };
 })();

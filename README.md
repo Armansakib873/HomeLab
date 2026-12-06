@@ -1,4 +1,4 @@
-# LabCollect — Home Sample Collection App
+# HomeLab — Home Sample Collection App
 
 Mobile-first web app (PWA, installable on a phone) for home sample collection:
 POS billing, money receipt, tube/collection guide, master test guide, admin test management. Firebase Firestore for cloud data.

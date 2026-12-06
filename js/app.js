@@ -1,6 +1,6 @@
 'use strict';
 /* ======================================================================
-   LabCollect — Home sample collection POS, test guide & test master
+   HomeLab — Home sample collection POS, test guide & test master
    ====================================================================== */
 
 const LIB = {
@@ -190,14 +190,14 @@ window.addEventListener('beforeinstallprompt', (e) => {
 });
 window.addEventListener('appinstalled', () => {
   installEvt = null;
-  toast('LabCollect installed — open it from your home screen', 'ok');
+  toast('HomeLab installed — open it from your home screen', 'ok');
   if (Store.ready) render();
 });
 function installBanner() {
   if (!canInstall() || localStorage.getItem('lc_install_hide') === '1') return '';
   return `<div class="install-card">
     <img src="icons/icon-192.png" alt="" width="46" height="46">
-    <div class="ic-txt"><b>Install LabCollect</b><span>Opens like an app, full screen, works offline.</span></div>
+    <div class="ic-txt"><b>Install HomeLab</b><span>Opens like an app, full screen, works offline.</span></div>
     <button class="btn pri" data-act="install">Install</button>
     <button class="icon-btn sm plain ic-x" data-act="installHide" aria-label="Dismiss">${I.x}</button>
   </div>`;
@@ -214,16 +214,16 @@ async function doInstall() {
   }
   const step = (n, t) => `<div class="ins-step"><span>${n}</span><div>${t}</div></div>`;
   const share = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13"/></svg>';
-  openSheet(`<div class="sheet-head"><h3>Install LabCollect</h3><button class="icon-btn" data-act="closeSheet">${I.x}</button></div>
-    <div class="install-hero"><img src="icons/icon-192.png" alt="" width="72" height="72"><div><b>LabCollect</b><span>Home Sample Collection</span></div></div>
+  openSheet(`<div class="sheet-head"><h3>Install HomeLab</h3><button class="icon-btn" data-act="closeSheet">${I.x}</button></div>
+    <div class="install-hero"><img src="icons/icon-192.png" alt="" width="72" height="72"><div><b>HomeLab</b><span>Home Sample Collection</span></div></div>
     ${isIOS() ? `
       ${step(1, `Open this page in <b>Safari</b>.`)}
       ${step(2, `Tap the <b>Share</b> button ${share} at the bottom.`)}
       ${step(3, 'Scroll and tap <b>Add to Home Screen</b>.')}
-      ${step(4, 'Tap <b>Add</b>. The LabCollect icon appears on your home screen.')}` : `
+      ${step(4, 'Tap <b>Add</b>. The HomeLab icon appears on your home screen.')}` : `
       ${step(1, 'Open the browser menu <b>⋮</b> (top-right in Chrome / Edge).')}
       ${step(2, 'Tap <b>Install app</b> or <b>Add to Home screen</b>.')}
-      ${step(3, 'Confirm <b>Install</b>. The LabCollect icon appears on your home screen / desktop.')}
+      ${step(3, 'Confirm <b>Install</b>. The HomeLab icon appears on your home screen / desktop.')}
       <p class="hint">If you don't see the option, open the app in Chrome and use it for a few seconds first.</p>`}
     <div class="sheet-foot"><button class="btn pri" data-act="closeSheet">Got it</button></div>`);
 }
@@ -491,7 +491,7 @@ function renderTopbar() {
   const st = syncStatus();
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
   $('#topbar').innerHTML = `
-    ${back ? `<button class="icon-btn" data-act="back" aria-label="Back">${I.back}</button>` : `<img class="logo" src="icons/icon.svg" alt="LabCollect">`}
+    ${back ? `<button class="icon-btn" data-act="back" aria-label="Back">${I.back}</button>` : `<img class="logo" src="icons/icon.svg" alt="HomeLab">`}
     <div class="tb-title"><div class="tb-name">${esc(Store.settings.labName)}</div><div class="tb-sub">${esc(sub)}</div></div>
     <span class="pill ${st.cls}" title="${Store.mode === 'local' ? 'Data saved on this device only' : 'Synced with Firebase'}">${st.l}</span>
     ${canInstall() ? `<button class="icon-btn install-btn" data-act="install" aria-label="Install app" title="Install app">${I.download}</button>` : ''}
@@ -1421,8 +1421,8 @@ async function exportTemplate(btn) {
   });
 }
 function exportBackup() {
-  const data = { app: 'LabCollect', version: 1, exportedAt: new Date().toISOString(), settings: Store.settings, tests: Store.tests, bills: Store.bills(), drafts: getDrafts() };
-  downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `labcollect_backup_${new Date().toISOString().slice(0, 10)}.json`);
+  const data = { app: 'HomeLab', version: 1, exportedAt: new Date().toISOString(), settings: Store.settings, tests: Store.tests, bills: Store.bills(), drafts: getDrafts() };
+  downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `homelab_backup_${new Date().toISOString().slice(0, 10)}.json`);
   toast('Backup downloaded', 'ok');
 }
 function rowToTest(row) {
@@ -1710,5 +1710,5 @@ Store.onChange(() => {
   }
 })();
 function renderTopbarSkeleton() {
-  $('#topbar').innerHTML = `<img class="logo" src="icons/icon.svg" alt=""><div class="tb-title"><div class="tb-name">LabCollect</div><div class="tb-sub">Loading…</div></div>`;
+  $('#topbar').innerHTML = `<img class="logo" src="icons/icon.svg" alt=""><div class="tb-title"><div class="tb-name">HomeLab</div><div class="tb-sub">Loading…</div></div>`;
 }

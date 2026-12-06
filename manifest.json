@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "LabCollect — Home Sample Collection",
-  "short_name": "LabCollect",
+  "name": "HomeLab — Home Sample Collection",
+  "short_name": "HomeLab",
   "description": "Home sample collection billing, money receipt, collection guide and test master.",
   "start_url": "./?source=pwa",
   "scope": "./",

@@ -588,7 +588,7 @@ function renderTopbar() {
     ${back ? `<button class="icon-btn" data-act="back" aria-label="Back" title="Back">${I.back}</button>` : `<img class="logo" src="icons/icon.svg" alt="HomeLab" data-act="home">`}
     <div class="tb-title"><div class="tb-name">${esc(Store.settings.labName)}</div><div class="tb-sub">${esc(sub)}</div></div>
     <span class="pill ${st.cls}" title="${Store.mode === 'local' ? 'Data saved on this device only' : 'Synced with Firebase'}">${st.l}</span>
-    <button class="icon-btn cart-btn ${nCart ? '' : 'empty'}" data-act="cartGo" aria-label="Open bill (${nCart} tests)" title="Current bill">${I.cart}${nCart ? `<span class="cnt">${nCart}</span>` : ''}</button>
+    <button class="icon-btn cart-btn ${nCart ? '' : 'is-empty'}" data-act="cartGo" aria-label="Open bill (${nCart} tests)" title="Current bill">${I.cart}${nCart ? `<span class="cnt">${nCart}</span>` : ''}</button>
     <button class="icon-btn" data-act="theme" aria-label="Toggle theme">${dark ? I.sun : I.moon}</button>`;
 }
 function renderTabbar() {
@@ -670,8 +670,8 @@ function renderPOSList() {
       const n = used.get(t.id) || 0;
       return `<div class="titem ${sel ? 'sel' : ''}" data-act="toggle" data-id="${t.id}" style="${S.posAnimated ? 'animation:none' : `animation-delay:${Math.min(i, 12) * 16}ms`}">
         <span class="tdot" style="--c:${esc(tb.color)}"></span>
-        <div class="tmain"><div class="tname">${esc(t.name)}${n ? ` <span class="badge pri">${n}×</span>` : isCommon(t) ? ' <span class="badge">Common</span>' : ''}</div>
-          <div class="tsub">${t.short && t.short !== t.name ? esc(t.short) + ' · ' : ''}${esc(tb.name)}${num(t.fast) ? ` · <b style="color:#d97706">Fasting ${num(t.fast)}h</b>` : ''}</div></div>
+        <div class="tmain"><div class="tname">${esc(t.name)}</div>
+          <div class="tsub">${n ? `<span class="tag used">${n}× used</span>` : isCommon(t) ? '<span class="tag">Common</span>' : ''}${num(t.fast) ? `<span class="tag fast">Fasting ${num(t.fast)}h</span>` : ''}${t.short && t.short !== t.name ? esc(t.short) + ' · ' : ''}${esc(tb.name)}</div></div>
         <button class="tinfo" data-act="info" data-id="${t.id}" aria-label="Details">${I.info}</button>
         <div class="tprice">${money(t.price)}</div>
         <span class="tadd">${sel ? I.check : I.plus}</span>
@@ -1706,7 +1706,7 @@ const ACT = {
     const nt = d.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     d.setAttribute('data-theme', nt);
     localStorage.setItem('lc_theme', nt);
-    $('meta[name=theme-color]').setAttribute('content', nt === 'dark' ? '#0e0f11' : '#ffffff');
+    $('meta[name=theme-color]').setAttribute('content', nt === 'dark' ? '#1d1114' : '#fff1f3');
     renderTopbar();
   },
   closeSheet: () => closeSheet(),

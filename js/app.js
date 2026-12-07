@@ -772,10 +772,13 @@ function updateBill() {
   if (sum) {
     sum.innerHTML = `
       <div class="sr"><span>Tests (${c.items.length})</span><span>${money(c.gross)}</span></div>
-      ${c.itemDisc ? `<div class="sr minus"><span>Discount${S.ovr.v !== '' ? (S.ovr.t === '%' ? ` (${num(S.ovr.v)}% overall)` : ' (overall)') : ''}</span><span>${money(c.itemDisc)}</span></div>` : ''}
       ${c.accTotal ? `<div class="sr"><span>Accessories</span><span>${money(c.accTotal)}</span></div>` : ''}
       ${c.coll ? `<div class="sr"><span>Collection charge</span><span>${money(c.coll)}</span></div>` : ''}
-      <div class="sr tot"><span>Total</span><span>${money(c.total)}</span></div>
+      ${c.itemDisc ? `
+      <div class="sr sub"><span>Total amount</span><span>${money(c.total + c.itemDisc)}</span></div>
+      <div class="sr minus"><span>Discount${S.ovr.v !== '' ? (S.ovr.t === '%' ? ` (${num(S.ovr.v)}% on tests)` : ' (on tests)') : ''}</span><span>${money(c.itemDisc)}</span></div>
+      <div class="sr tot"><span>After discount</span><span>${money(c.total)}</span></div>` : `
+      <div class="sr tot"><span>Total amount</span><span>${money(c.total)}</span></div>`}
       <div class="sr sm"><span>Paid · ${esc(S.pay.mode)}</span><span>${money(c.paid)}</span></div>
       ${c.due ? `<div class="sr sm"><span>Due</span><span>${money(c.due)}</span></div>` : ''}
       ${c.change ? `<div class="sr sm"><span>Return change</span><span>${money(c.change)}</span></div>` : ''}
@@ -859,13 +862,14 @@ function receiptHTML(b) {
     ${b.acc.length ? `<div class="d-sub-h">Accessories</div><table><thead><tr><th>Item</th><th class="c">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>
       ${b.acc.map((a) => `<tr><td>${esc(a.name)}</td><td class="c">${a.qty}</td><td class="r">${m(a.price)}</td><td class="r">${m(a.total)}</td></tr>`).join('')}</tbody></table>` : ''}
     <div class="d-tot">
-      <div><span>Tests gross</span><span>${m(T.gross)}</span></div>
-      ${T.itemDisc ? `<div><span>Discount${b.ovr && b.ovr.v ? (b.ovr.t === '%' ? ` (${b.ovr.v}% overall)` : ' (overall)') : ''}</span><span>− ${m(T.itemDisc)}</span></div>` : ''}
-      ${T.ovrDisc ? `<div><span>Overall discount${b.ovr.t === '%' ? ` (${b.ovr.v}%)` : ''}</span><span>− ${m(T.ovrDisc)}</span></div>` : ''}
-      <div><span>Tests net</span><span>${m(T.testsNet)}</span></div>
+      <div><span>Tests</span><span>${m(T.gross)}</span></div>
       ${T.accTotal ? `<div><span>Accessories</span><span>${m(T.accTotal)}</span></div>` : ''}
       ${T.coll ? `<div><span>Home collection charge</span><span>${m(T.coll)}</span></div>` : ''}
-      <div class="gt"><span>Grand Total</span><span>${m(T.total)}</span></div>
+      ${T.itemDisc + T.ovrDisc ? `
+      <div class="st"><span>Total amount</span><span>${m(T.total + T.itemDisc + T.ovrDisc)}</span></div>
+      <div><span>Discount${b.ovr && b.ovr.v ? (b.ovr.t === '%' ? ` (${b.ovr.v}% on tests)` : ' (on tests)') : ''}</span><span>− ${m(T.itemDisc + T.ovrDisc)}</span></div>
+      <div class="gt"><span>After discount</span><span>${m(T.total)}</span></div>` : `
+      <div class="gt"><span>Total amount</span><span>${m(T.total)}</span></div>`}
       <div><span>Paid (${esc(b.payMode)})</span><span>${m(T.paid)}</span></div>
       ${T.due ? `<div class="due"><span>Due</span><span>${m(T.due)}</span></div>` : ''}
       ${T.change ? `<div><span>Change returned</span><span>${m(T.change)}</span></div>` : ''}
@@ -1111,8 +1115,9 @@ async function exportBillXLS() {
     ...b.items.map((it, i) => [i + 1, it.code, it.name, it.price, it.disc, it.net])
   ];
   if (b.acc.length) { r.push([], ['', '', 'Accessory', 'Rate', 'Qty', 'Amount']); b.acc.forEach((a) => r.push(['', '', a.name, a.price, a.qty, a.total])); }
-  r.push([], ['', '', 'Tests gross', '', '', T.gross], ['', '', 'Item discount', '', '', -T.itemDisc], ['', '', 'Overall discount', '', '', -T.ovrDisc],
-    ['', '', 'Accessories', '', '', T.accTotal], ['', '', 'Collection charge', '', '', T.coll], ['', '', 'GRAND TOTAL', '', '', T.total],
+  const disc = T.itemDisc + T.ovrDisc;
+  r.push([], ['', '', 'Tests', '', '', T.gross], ['', '', 'Accessories', '', '', T.accTotal], ['', '', 'Collection charge', '', '', T.coll],
+    ['', '', 'TOTAL AMOUNT', '', '', T.total + disc], ['', '', 'Discount', '', '', -disc], ['', '', 'AFTER DISCOUNT', '', '', T.total],
     ['', '', `Paid (${b.payMode})`, '', '', T.paid], ['', '', 'Due', '', '', T.due]);
   const ws = XLSX.utils.aoa_to_sheet(r);
   ws['!cols'] = [{ wch: 6 }, { wch: 10 }, { wch: 40 }, { wch: 12 }, { wch: 12 }, { wch: 12 }];

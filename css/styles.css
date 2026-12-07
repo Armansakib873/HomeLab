@@ -492,3 +492,7 @@ img.logo { width: 40px; height: 40px; border-radius: 11px; display: block; curso
   .pill::before { width: 9px; height: 9px; }
   .tb-name { font-size: 16px; }
 }
+
+/* Totals: "Total amount" line before the discount */
+.summary .sr.sub { font-weight: 800; opacity: 1; padding-top: 9px; margin-top: 6px; border-top: 1px solid color-mix(in srgb, var(--on-fill) 20%, transparent); }
+.doc .d-tot .st { font-weight: 800; border-top: 1px solid #a1a1aa; margin-top: 4px; padding-top: 6px; }
